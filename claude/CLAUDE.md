@@ -106,8 +106,8 @@ starting, the same way you read the project ledger.
   before every `git commit` in every repo (project gate if present, else
   `npm run verify`, else silent pass). It cannot be forgotten.
 - **Automatic:** `~/.claude/hooks/agent-launch-guard.py` blocks an agent's shell from starting
-  Codex or headless Claude by hand. `cross-review` and `agent-check` run Codex jailed; the owner's
-  own `!` commands are not affected.
+  Codex or headless Claude by hand. The owner's own `!` commands are
+  not affected.
 - **NOT automatic:** everything above. A skill loads only when someone judges it
   relevant. That judgement is the weak link, which is why this table exists and
   why the review paths (`gauntlet`, `verify-deep`, `lane-reviewer`) name the
@@ -216,11 +216,6 @@ before any rule covered it. Pass rates: `comply list`.
 
 ## Machine-wide
 
-- **Codex gets a generated copy of these rules, with nothing personal in it.** The owner falls back
-  to Codex when Claude credit lapses. Change rules HERE, then run `codex-rules`: a new or changed rule
-  fails until it is classified in `agent-tools/codex-rules.json`, and `codex-safe` refuses until then.
-  The owner starts Codex with `codex-safe`, which hides everything outside the repository. Never point
-  `~/.codex/AGENTS.md` back at this file, and never recreate `~/AGENTS.md` (Claude Code loads it too).
 - **Long operations survive disconnects.** Anything over a few minutes runs as a systemd transient
   unit with an idempotent retry script and a DONE marker. Plain `&`/nohup/setsid do NOT survive
   the agent's tool shell. Default to it; don't ask each time.

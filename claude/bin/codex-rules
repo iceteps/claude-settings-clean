@@ -1,3 +1,0 @@
-#!/usr/bin/env bash
-# codex-rules -- see ~/.claude/skills/agent-tools/README.md
-exec "$HOME/.claude/skills/agent-tools/codex-rules" "$@"

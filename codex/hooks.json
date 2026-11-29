@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "'~/.codex/hooks/pre-commit-verify.sh'",
+            "command": "$HOME/.codex/hooks/pre-commit-verify.sh",
             "timeout": 600
           }
         ]
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "'~/.codex/hooks/doctrine-nudge.sh'",
+            "command": "$HOME/.codex/hooks/doctrine-nudge.sh",
             "timeout": 10
           }
         ]

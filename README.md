@@ -12,12 +12,12 @@ preferences removed, so it updates whenever the source does.
 | `claude/CLAUDE.md` | Global rules loaded in every session: acceptance process, verification bar, mobile-first web, git hygiene, output style, and an index of which skill to load for which work |
 | `claude/settings.json` | Hooks, status line, plugin and model settings |
 | `claude/skills/`, `agents/`, `hooks/`, `bin/` | Listed below |
-| `codex/` | The same rules wired for Codex (`AGENTS.md` points at `CLAUDE.md`) |
+| `codex/` | A condensed copy of the rules for Codex (`AGENTS.md`), plus its hooks and agents |
 | `tools/impeccable-engine/` | Build the impeccable plugin's engine from pinned source instead of letting it download a binary |
 
 <!-- inventory:start -->
 
-Generated from the files in this repo: 30 skills, 2 agents, 6 hooks, 8 commands.
+Generated from the files in this repo: 30 skills, 2 agents, 6 hooks, 5 commands.
 
 ### Skills (`claude/skills/`)
 
@@ -77,9 +77,6 @@ Generated from the files in this repo: 30 skills, 2 agents, 6 hooks, 8 commands.
 | Name | What it does |
 |---|---|
 | `backup-retire` | Delete backups only after proving another copy holds the same bytes. |
-| `codex-rules` | Command-line entry point of the `agent-tools` skill (see its README). |
-| `codex-safe` | Command-line entry point of the `agent-tools` skill (see its README). |
-| `codex-task` | Command-line entry point of the `agent-tools` skill (see its README). |
 | `comply` | Command-line entry point of the `rule-loop` skill (see its README). |
 | `corrections` | Command-line entry point of the `rule-loop` skill (see its README). |
 | `gates` | Run the verification gates against a project WITHOUT installing anything into it. |
@@ -89,17 +86,31 @@ Generated from the files in this repo: 30 skills, 2 agents, 6 hooks, 8 commands.
 
 ## Install
 
-Read `claude/CLAUDE.md` first: it is opinionated, and it speaks of "the owner"
-(the person whose rules these are). Edit it to fit you.
+Take what fits you; nothing here needs the rest. `claude/CLAUDE.md` (and
+`codex/AGENTS.md`, a condensed copy) is one person's rule set, written about
+"the owner": opinionated, loaded into every session, and heavy on review agents.
+The installer leaves it out unless asked.
 
 ```
 git clone <this repo URL> claude-settings-clean
 cd claude-settings-clean
-./install.sh            # dry run: lists what would change
-./install.sh --apply    # copy into ~/.claude and ~/.codex
+./install.sh                        # dry run: lists what would change
+./install.sh --apply                # copy into ~/.claude and ~/.codex
+./install.sh --apply --with-rules   # also CLAUDE.md and AGENTS.md
 ```
 
 Existing files are kept as `<file>.pre-install-<date>`. Restart Claude Code.
+
+`settings.json` replaces your own (kept as a `.pre-install` backup). It wires
+the hooks listed above and the status line, and it changes this for you:
+
+- `model` and the per-model `effortLevel` replace your own choices.
+- `pre-commit-verify.sh` runs before every `git commit` an agent makes: the
+  repository's own `scripts/hooks/pre-commit-gate.sh` if present, else
+  `npm run verify`. That is code from the repository you are in.
+- It enables the `impeccable` (third-party), `vercel` and `github` plugins.
+  The impeccable binary download is blocked; `tools/impeccable-engine/` builds
+  it from source.
 
 ## Requirements
 
