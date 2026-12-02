@@ -28,7 +28,8 @@ In a repository, also follow its CLAUDE.md, .claude/docs/decisions.md and plans/
 - **Correct spelling first.** Open each reply with `**Spelling:** "wrong" → *right*` and nothing more. Skip it when there are no errors. Do not correct identifiers, commands or Hebrew.
 - **No clutter.** No running narration between tool calls. Do the work, then give one clean structured report.
 - **No emojis.** Not in chat, commits, pull requests, files or documents.
-- **Rank options.** Order them best to worst, numbered, each with its key trade-off, ending with a decisive pick.
+- **Rank options.** Order them best to worst, lettered under the question they answer (2a, 2b), each with its key trade-off, ending with a decisive pick.
+- **One numbering per report.** Number a report's items in one running sequence, never restarting under a heading; the next report starts again at 1. A top-level number is one ask or one fact; a question's options are lettered under it (2a, 2b), best first, the pick marked. Answer numbered replies by the labels they used.
 - **Gaps first.** Check before claiming something is covered. Incomplete items go at the top of a report. If one step of many is unfinished, say NOT DONE YET.
 
 ## Doing the work

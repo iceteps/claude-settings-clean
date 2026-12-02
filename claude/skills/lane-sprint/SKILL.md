@@ -11,6 +11,11 @@ and data-loss bugs that would have shipped. The rules below are why it worked. U
 Workflow tool; a project may define its own `lane`/`<project>-lane` agent types carrying its
 conventions.
 
+**The owner picks the lane model per batch** (2026-11-04: *"the lane model should be something i
+can choose everytime depends on the task"*). Before launching, ask in one line, offering the
+commander's own model first, and pass the answer as each lane's `model`. The global `lane` agent pins
+no model, so a batch that skips the question runs on the commander's. Reviewers always inherit the commander's.
+
 ## 1. Partition by FILES, not by features
 
 - List every file each item touches BEFORE designing lanes. Two items sharing a file go in

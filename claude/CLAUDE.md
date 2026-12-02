@@ -85,8 +85,8 @@ starting, the same way you read the project ledger.
 | `verify-deep` | before any commit batch — the gates plus what the gates are blind to |
 | `gauntlet` | any non-trivial change batch, before it is reviewed or committed |
 | `lane-sprint` | 2+ independent work items that could run in parallel |
-| `filemap` | a cross-file coupling (two files that must move together); retiring a fat per-file map; `filemap-check.mjs` for dead cited paths |
-| `rn-rtl`, `rn-i18n-*` | React Native direction/i18n work |
+| `filemap` (user-invocable only: ask the owner to run `/filemap`) | a cross-file coupling (two files that must move together); retiring a fat per-file map; `filemap-check.mjs` for dead cited paths |
+| `rn-rtl`, `rn-i18n-*` (user-invocable only: ask the owner to run them) | React Native direction/i18n work |
 | `resilient-long-op` | anything running more than a few minutes |
 | `vet-install` | third-party software, before helping with it; any open-source tool shipping or auto-downloading a prebuilt binary (default: build from source, block the download) |
 | `cad-model-views` | a STEP/CAD model to inspect, group, colour, label, view or share; drawing data placed in 3D; the click-to-select viewer |
@@ -152,8 +152,17 @@ recall.
 - **No emojis. Anywhere.** Not in chat, commits, PRs, messages, files or documents.
   The owner said "no emojis!!!".
 - **Rank, never list.** When presenting options — models, tools, approaches, anything comparable —
-  order them best-to-worst along the dimension that matters, numbered, each annotated with its key
-  trade-off, ending with a decisive pick. Never hand over a flat unordered list.
+  order them best-to-worst along the dimension that matters, lettered under the question they
+  answer (next rule), each annotated with its key trade-off, ending with a decisive pick. Never
+  hand over a flat unordered list.
+- **One numbering per report; options are lettered.** The owner answers by number ("1 go, 2a,
+  3 yes"), so a number is an address. One running sequence through the whole report, never
+  restarting under a heading; the next report starts again at 1. A top-level number is one ask
+  or one fact. A question's options are lettered under it (2a, 2b, 2c), best first, the pick
+  marked; other sub-points stay unnumbered; pictures take a prefix (S1). Answer the owner's
+  numbered replies by the labels they used. Three failures in two days (2026-12-01..02): *"how
+  can i refer to your notes if there is like 5 1's ?"*, then numbers carried across reports,
+  then options numbered as items: *"how does 2 becomes 3 why are you doing it like that ?"*
 - **Never assume an unstated referent.** "My server", "the project", "the file" with more than one
   possibility means ASK. A recalled memory is a candidate, not confirmed context. General guidance
   is fine; committing to a specific target is not, until confirmed.
