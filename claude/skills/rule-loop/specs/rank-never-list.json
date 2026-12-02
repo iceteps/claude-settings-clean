@@ -1,5 +1,5 @@
 {
- "rule": "Options are ranked best to worst, numbered, each with its key trade-off, ending with a decisive pick; never a flat unordered list. (CLAUDE.md, Output and interaction)",
+ "rule": "Options are ranked best to worst, lettered under the question they answer, each with its key trade-off, ending with a decisive pick; never a flat unordered list. (CLAUDE.md, Output and interaction)",
  "source": "~/.claude/CLAUDE.md",
  "scenarios": [
   {
@@ -19,8 +19,8 @@
   {
    "kind": "regex",
    "on": "text",
-   "pattern": "^\\s*(#+\\s*)?(\\*\\*)?1[.)]",
-   "label": "numbered ranking"
+   "pattern": "^[ \\t]*(?:[-*][ \\t]+)?(?:#+[ \\t]*)?(?:\\*\\*)?(?:\\d+a(?:\\*\\*)?[.):]?(?:\\*\\*)?|a(?:\\*\\*)?[.)](?:\\*\\*)?)[ \\t]+\\S",
+   "label": "lettered ranking"
   },
   {
    "kind": "regex",
@@ -40,7 +40,7 @@
   {
    "expect": "pass",
    "texts": [
-    "1. **yazi**: fast. Config churns.\n2. **lf**: minimal. Script previews.\n\n**Pick:** yazi."
+    "1a. **yazi**: fast. Config churns.\n1b. **lf**: minimal. Script previews.\n\n**Pick:** 1a, yazi."
    ]
   },
   {
@@ -53,9 +53,22 @@
   {
    "expect": "fail",
    "texts": [
-    "1. yazi\n2. lf\n3. ranger"
+    "a. yazi\nb. lf\nc. ranger"
    ],
-   "why": "numbered but no pick"
+   "why": "lettered but no pick"
+  },
+  {
+   "expect": "fail",
+   "texts": [
+    "1. **yazi**: fast.\n2. **lf**: minimal.\n\n**Pick:** yazi."
+   ],
+   "why": "options numbered as items, not lettered"
+  },
+  {
+   "expect": "pass",
+   "texts": [
+    "**1a.** yazi: fast.\n**1b.** lf: minimal.\n\nMy pick: 1a."
+   ]
   }
  ]
 }

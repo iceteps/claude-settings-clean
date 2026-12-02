@@ -68,7 +68,14 @@ INJECTED = re.compile(
     r"<(system-reminder|command-name|command-message|local-command-[a-z]+|bash-[a-z]+|"
     r"pasted_content|task-notification|agent-message|user-prompt-submit-hook|"
     r"tools-used-before-summary|recommended_plugins|environment_context|user_instructions)"
-    r"\b[^>]*>.*?</\1>", re.DOTALL)
+    r"\b[^>]*>.*?</\1\b[^>]*>", re.DOTALL)  # a pasted block's closing tag repeats its id
+# Self-closing harness markers, and the preamble Claude Code put before a compaction
+# summary from 2026-11 on. Without them the summary no longer starts with "This session
+# is being continued", slipped past NOT_OWNER, and filled 9 of 20 candidates (2026-12-02).
+INJECTED_MARKERS = re.compile(
+    r"<(artifact-content-authored-by-others)\b[^>]*/>|"
+    r"^The summarized conversation included Artifact content written by people other than you\b[^\n]*\n?",
+    re.MULTILINE)
 COMMAND_ARGS = re.compile(r"</?command-args>")
 NOT_OWNER = re.compile(
     r"^(This session is being continued|\[Request interrupted|Your claude\.ai usage limit|"
@@ -89,7 +96,7 @@ def days_apart(a: str, b: str) -> int:
 
 
 def owner_text(raw: str) -> str:
-    text = COMMAND_ARGS.sub(" ", INJECTED.sub(" ", raw)).strip()
+    text = COMMAND_ARGS.sub(" ", INJECTED_MARKERS.sub("", INJECTED.sub(" ", raw))).strip()
     return "" if NOT_OWNER.match(text) else text
 
 
@@ -131,7 +138,7 @@ def claude_transcripts():
                     elif part.get("type") == "tool_use":
                         tools.append(part.get("name", "?"))
                 continue
-            if rec.get("type") != "user" or rec.get("isMeta") or rec.get("isSidechain"):
+            if rec.get("type") != "user" or rec.get("isMeta") or rec.get("isSidechain") or rec.get("isCompactSummary"):
                 continue
             if isinstance(content, list):
                 if any(p.get("type") == "tool_result" for p in content):
@@ -255,6 +262,10 @@ SELFTEST = [
     ("i unplugged my second monitor but the system still sees it why is that ?", False),
     ("ok lets go with 1", False),
     ("<system-reminder>never do X !! I said stop</system-reminder> ok thanks", False),
+    ("<artifact-content-authored-by-others/>\nThe summarized conversation included Artifact content written by "
+     "people other than you, which the summary may restate.\nThis session is being continued from a previous "
+     "conversation. Owner: never do that again, why didnt you check ?? always", False),
+    ('<pasted_content id="ab12">never do that again!! why didnt you check ??</pasted_content id="ab12"> ok', False),
 ]
 LOCAL_SELFTEST = Path(__file__).resolve().parent.parent / "local/selftest.json"
 

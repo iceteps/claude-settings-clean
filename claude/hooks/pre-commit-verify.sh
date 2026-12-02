@@ -7,12 +7,13 @@
 # to stop is specific and common: you run the checks, make one more small edit,
 # and commit on the strength of a result that is no longer current.
 #
-# SILENT WHERE THERE IS NO BAR, CLOSED WHERE IT CANNOT READ. Most repos have no
-# verification chain, and this must be invisible in those: it allows the commit
-# unless it finds a bar to run and that bar fails. A failed `npm run verify`
-# blocks; a project gate blocks with exit 2, and any other exit of it is only
-# reported. When the command parser cannot run,
-# it gates by a text match instead, so an unread commit is never let through.
+# QUIET WHERE THERE IS NO BAR. Most repos have no verification chain, and this must
+# stay out of the way there: it allows the commit unless it finds a bar to run and
+# that bar fails (a source repo with no verify script gets a short note). A failed
+# `npm run verify` blocks; a project gate blocks with exit 2, any other exit of it is
+# only reported. When the command parser cannot run, it falls back to the literal
+# text `git commit`: the plain form is gated, `git -C dir commit` and other spellings
+# pass unread.
 # Order of preference — the project always wins:
 #   1. scripts/hooks/pre-commit-gate.sh   (the project's own gate)
 #   2. `npm run verify`                   (if package.json defines it)

@@ -1,0 +1,330 @@
+#!/usr/bin/env -S python3 -I
+"""rules-check -- find drift between the rules and their copies, mechanically.
+
+Every class here was found by hand in the 2026-12-02 rules review, after the owner reported
+drift; the closing checklist runs this at every close so the next one shows up as a line,
+not a feeling. FAIL classes are calibrated to zero false positives; WARN classes are advisory.
+
+  FAIL dead-path     a local path cited by CLAUDE.md or the home memory does not exist
+  FAIL hooks         a user hook is neither reviewed nor standing down (`comply audit`)
+  FAIL toolkit       a skill the CLAUDE.md toolkit table says to load is missing, off, or
+                     user-invocable-only without the row saying so
+  FAIL memory-index  a MEMORY.md line that is not a pointer, a pointer to a missing file,
+                     or a memory file the index does not list
+  WARN ledger-open   a decisions.md line still queued / pending / "not run yet" after 7 days
+                     (strike the word through with the outcome once it is settled)
+  WARN measured      the rules or the default model/effort changed since the last comply run,
+                     or corrections went unreviewed for 14 days
+  WARN vendored      a global file another repo keeps byte-identical has changed
+
+Struck text (~~...~~, which may wrap lines but not cross a blank one) is history: skipped.
+Machine-specific data lives in ../local/ (never shared in the public clone):
+  rules-check-ok.txt  dead-path findings that are right (a path on another host, a file that
+                      must NOT exist): a path, a tab, the reason; it covers that path and below
+  vendored.json       global files another repo keeps byte-identical: {path: {sha256, copy}}
+  secret-paths.txt    HOME-relative paths no tool may touch, shared with the comply fence
+
+Usage: rules-check [--root DIR] [--selftest]
+  DIR holds CLAUDE.md and the home memory under projects/ (default ~/.claude).
+  --selftest plants one violation per FAIL class, and a look-alike that must stay quiet.
+Exit 1 on any FAIL (or a selftest miss), else 0.
+"""
+import argparse
+import datetime as dt
+import fnmatch
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+HOME = Path.home()
+CLAUDE = HOME / ".claude"
+SKILL = CLAUDE / "skills/rule-loop"
+COMPLY = SKILL / "scripts/comply.py"
+COMPLY_HISTORY = CLAUDE / "state/rule-loop/comply/history.jsonl"
+CORRECTIONS_SEEN = CLAUDE / "state/rule-loop/corrections-seen.json"
+LEDGER = CLAUDE / "docs/decisions.md"
+NEVER_READ_FILE = SKILL / "local/secret-paths.txt"
+OK_FILE = SKILL / "local/rules-check-ok.txt"
+# A global file another repo keeps byte-identical: a change here needs the same change there,
+# made in that project's own session; then record the new hash in this file.
+VENDORED_FILE = SKILL / "local/vendored.json"
+# Claude Code names a memory bucket after its directory, every character outside [A-Za-z0-9-] a "-".
+MEMORY_REL = Path("projects") / re.sub(r"[^A-Za-z0-9-]", "-", str(HOME)) / "memory"
+
+HOME_PREFIX = r"(?:~|" + re.escape(str(HOME)) + r")/"
+PATH = re.compile(HOME_PREFIX + r"[A-Za-z0-9_.\-/]*[A-Za-z0-9_]")
+QUOTED = re.compile(r"`(" + HOME_PREFIX + r"[^`]+)`")  # a quoted path may hold spaces
+TEMPLATE_NEXT = set("<*{$")  # corrections-<date>.md, foo-*.json: a pattern, not a path
+STRUCK = re.compile(r"~~(?:(?!\n[ \t]*\n).)*?~~", re.DOTALL)  # may wrap lines, never a blank one
+OPEN_WORDS = re.compile(r"\b(queued|pending|not run yet)\b", re.IGNORECASE)
+DATE = re.compile(r"\b(20\d\d-\d\d-\d\d)\b")
+POINTER = re.compile(r"^- \[[^\]]+\]\(([^)/]+\.md)\)")
+OPEN_AFTER_DAYS = 7
+CORRECTIONS_AFTER_DAYS = 14
+
+findings: list[tuple[str, str, str, str]] = []
+
+
+def report(level: str, kind: str, where: str, message: str) -> None:
+    findings.append((level, kind, where, message))
+
+
+def live_lines(text: str) -> list[str]:
+    """The text with struck spans blanked, line numbers kept."""
+    return STRUCK.sub(lambda m: "\n" * m.group(0).count("\n"), text).splitlines()
+
+
+def expand(path: str) -> str:
+    return str(HOME) + path[1:] if path.startswith("~") else path
+
+
+def under(path: str, prefixes: list[str]) -> bool:
+    """True when path is one of prefixes or below one, on a path boundary."""
+    return any(path == p or path.startswith(p + "/") for p in prefixes)
+
+
+def listed(path: Path, home_relative: bool = False) -> list[str]:
+    """Entries of a local list (first TAB-separated field), expanded; a reason is required
+    unless the list is HOME-relative paths with no reasons, like secret-paths.txt."""
+    if not path.exists():
+        return []
+    keep = []
+    for line in path.read_text().splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        entry, _, reason = line.partition("\t")
+        if not home_relative and not reason.strip():
+            sys.exit(f"rules-check: {path.name}: '{entry}' has no reason")
+        entry = entry.strip().rstrip("/")
+        keep.append(str(HOME / entry) if home_relative else expand(entry))
+    return keep
+
+
+def check_dead_paths(files: list[Path], root: Path) -> None:
+    ok, never = listed(OK_FILE), listed(NEVER_READ_FILE, home_relative=True)
+    for file in files:
+        for n, line in enumerate(live_lines(file.read_text(errors="replace")), 1):
+            spans = [(q.start(1), q.end(1), q.group(1)) for q in QUOTED.finditer(line)]
+            seen = set()
+            for m in PATH.finditer(line):
+                span = next((s for s in spans if s[0] <= m.start() < s[1]), None)
+                if span and os.path.exists(expand(span[2].rstrip("/"))):
+                    continue  # the whole quoted path exists, spaces and all
+                cited = m.group(0)  # else judge the unspaced path: a quoted command or template
+                if cited in seen or line[m.end():].lstrip("-._")[:1] in TEMPLATE_NEXT:
+                    continue
+                seen.add(cited)
+                full = expand(cited)
+                if under(full, never) or under(full, ok):
+                    continue
+                if not os.path.exists(full):
+                    report("FAIL", "dead-path", f"{file.relative_to(root)}:{n}", cited)
+
+
+def check_hooks() -> None:
+    proc = subprocess.run([sys.executable, "-I", str(COMPLY), "audit"], capture_output=True, text=True)
+    if proc.returncode != 0:
+        for line in proc.stdout.splitlines():
+            if line.startswith("FAIL"):
+                report("FAIL", "hooks", "settings.json", line[4:].strip())
+        if not any(f[1] == "hooks" for f in findings):
+            report("FAIL", "hooks", "comply audit", f"exit {proc.returncode}: {proc.stderr.strip()[:200]}")
+
+
+def skill_overrides(root: Path) -> dict:
+    """skillOverrides as a session started in ~ sees them: ~/.claude/settings.local.json is the
+    home project's local file, so its overrides apply only to sessions started in ~."""
+    merged = {}
+    for name in ("settings.json", "settings.local.json"):  # local wins
+        path = root / name if (root / name).exists() else CLAUDE / name
+        if path.exists():
+            merged.update(json.loads(path.read_text()).get("skillOverrides", {}))
+    return merged
+
+
+def check_toolkit(claude_md: Path, root: Path) -> None:
+    lines = claude_md.read_text().splitlines()
+    try:
+        start = next(i for i, l in enumerate(lines) if l.startswith("| Load |"))
+    except StopIteration:
+        report("FAIL", "toolkit", claude_md.name, "toolkit table ('| Load |') not found")
+        return
+    installed = sorted(p.parent.name for p in (CLAUDE / "skills").glob("*/SKILL.md"))
+    overrides = skill_overrides(root)
+    for n in range(start + 2, len(lines)):
+        if not lines[n].startswith("|"):
+            break
+        cell = lines[n].split("|")[1]
+        for name in re.findall(r"`([a-z0-9*-]+)`", cell):
+            matches = fnmatch.filter(installed, name)
+            where = f"{claude_md.name}:{n + 1}"
+            if not matches:
+                report("FAIL", "toolkit", where, f"`{name}` is not an installed skill")
+            for skill in matches:
+                state = overrides.get(skill)
+                if state == "off":
+                    report("FAIL", "toolkit", where, f"`{skill}` is turned off in skillOverrides")
+                elif state == "user-invocable-only" and "user-invocable" not in cell:
+                    report("FAIL", "toolkit", where,
+                           f"`{skill}` is user-invocable-only, so the model cannot load it; say so in the row")
+
+
+def check_memory_index(memory: Path) -> None:
+    index = memory / "MEMORY.md"
+    listed_files = set()
+    for n, line in enumerate(index.read_text().splitlines(), 1):
+        if not line.startswith("- "):
+            continue
+        m = POINTER.match(line)
+        if not m:
+            report("FAIL", "memory-index", f"MEMORY.md:{n}", "not a pointer: the index holds '- [Title](file.md) — hook' lines only")
+            continue
+        listed_files.add(m.group(1))
+        if not (memory / m.group(1)).exists():
+            report("FAIL", "memory-index", f"MEMORY.md:{n}", f"points at missing {m.group(1)}")
+    for f in sorted(memory.glob("*.md")):
+        if f.name != "MEMORY.md" and f.name not in listed_files:
+            report("FAIL", "memory-index", f.name, "memory file not listed in MEMORY.md")
+
+
+def check_ledger(today: dt.date) -> None:
+    if not LEDGER.exists():
+        return
+    text = LEDGER.read_text()
+    last_date = None
+    for n, (line, live) in enumerate(zip(text.splitlines(), live_lines(text)), 1):
+        dates = DATE.findall(line)
+        if dates and (line.startswith(("- ", "## ")) or last_date is None):
+            last_date = dates[0]
+        word = OPEN_WORDS.search(live)
+        if word and last_date and (today - dt.date.fromisoformat(last_date)).days > OPEN_AFTER_DAYS:
+            report("WARN", "ledger-open", f"decisions.md:{n}", f"'{word.group(0)}' since {last_date}: settle it or strike it")
+
+
+def check_measured(claude_md: Path, today: dt.date) -> None:
+    runs = [json.loads(l) for l in COMPLY_HISTORY.read_text().splitlines() if l.strip()] if COMPLY_HISTORY.exists() else []
+    if not runs:
+        report("WARN", "measured", "comply", "no comply run recorded")
+        return
+    last = max(runs, key=lambda r: (r["date"], r["run"]))  # a resumed run may be recorded late
+    edited = dt.date.fromtimestamp(claude_md.stat().st_mtime)
+    if edited > dt.date.fromisoformat(last["date"]):
+        report("WARN", "measured", claude_md.name, f"changed {edited} after the last comply run ({last['date']})")
+    settings = json.loads((CLAUDE / "settings.json").read_text())
+    now = (settings.get("model"), settings.get("modelSettings", {}), settings.get("effortLevel"))
+    if "settings_model" not in last:
+        report("WARN", "measured", "comply", f"the last run ({last['date']}) did not record the default model and effort")
+    elif (last["settings_model"], last.get("model_settings"), last.get("effort_level")) != now:
+        report("WARN", "measured", "settings.json",
+               f"default model/effort is {now}, measured under "
+               f"{(last['settings_model'], last.get('model_settings'), last.get('effort_level'))}")
+    if CORRECTIONS_SEEN.exists():
+        reviewed = dt.date.fromtimestamp(CORRECTIONS_SEEN.stat().st_mtime)
+        if (today - reviewed).days > CORRECTIONS_AFTER_DAYS:
+            report("WARN", "measured", "corrections", f"last reviewed {reviewed}: run corrections, triage, --ack")
+
+
+def check_vendored() -> None:
+    vendored = json.loads(VENDORED_FILE.read_text()) if VENDORED_FILE.exists() else {}
+    for rel, entry in vendored.items():
+        path = CLAUDE / rel
+        if path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() != entry["sha256"]:
+            report("WARN", "vendored", rel, f"changed: sync {entry['copy']}, then record the new hash in {VENDORED_FILE.name}")
+
+
+def selftest() -> int:
+    """Each FAIL class must fire on a planted violation and stay quiet on its look-alike."""
+    global OK_FILE, COMPLY
+    saved = OK_FILE, COMPLY
+    with tempfile.TemporaryDirectory(prefix="rules-check-selftest-", dir=CLAUDE / "state") as box:
+        root, cite = Path(box), "~/" + str(Path(box).relative_to(HOME))
+        memory = root / MEMORY_REL
+        memory.mkdir(parents=True)
+        (root / "has space").mkdir()
+        (root / "tool").touch()
+        hidden = sorted(p.parent.name for p in (CLAUDE / "skills").glob("*/SKILL.md"))[0]
+        (root / "settings.local.json").write_text(json.dumps({"skillOverrides": {hidden: "user-invocable-only"}}))
+        (root / "CLAUDE.md").write_text(
+            f"| Load | When |\n|---|---|\n| `{hidden}` | hidden, row silent |\n"
+            f"| `{hidden}` (user-invocable only) | hidden, row says so |\n| `no-such-skill-xyz` | missing |\n\n"
+            f"Dead: {cite}/never-existed.md\n"
+            f"~~an old plan lived at\n{cite}/struck-and-wrapped.md until deleted~~\n"
+            f"Spaced: `{cite}/has space/`, command: `{cite}/tool --flag`, template: `{cite}/tool-<date>`\n"
+            f"Suppressed: {cite}/kept-elsewhere/inside.md but not {cite}/kept-elsewhere-sibling.md\n")
+        (memory / "MEMORY.md").write_text("- [Kept](kept.md) — fine\n- raw content line\n- [Gone](gone.md) — dead\n")
+        (memory / "kept.md").write_text("kept\n")
+        (memory / "unlisted.md").write_text("unlisted\n")
+        (root / "ok.txt").write_text(f"{cite}/kept-elsewhere\tplanted suppression\n")
+        stale = root / "comply.py"
+        stale.write_text(re.sub(r'("agent-launch-guard\.py": ")[0-9a-f]{64}', r"\g<1>" + "0" * 64, COMPLY.read_text()))
+        OK_FILE, COMPLY = root / "ok.txt", stale
+        try:
+            findings.clear()
+            check_dead_paths([root / "CLAUDE.md", *sorted(memory.glob("*.md"))], root)
+            check_toolkit(root / "CLAUDE.md", root)
+            check_memory_index(memory)
+            check_hooks()
+        finally:
+            OK_FILE, COMPLY = saved
+        got = [(kind, message.replace(cite, "~BOX")) for level, kind, _, message in findings if level == "FAIL"]
+    want = [
+        ("dead-path", "~BOX/never-existed.md"),
+        ("dead-path", "~BOX/kept-elsewhere-sibling.md"),
+        ("toolkit", f"`{hidden}` is user-invocable-only, so the model cannot load it; say so in the row"),
+        ("toolkit", "`no-such-skill-xyz` is not an installed skill"),
+        ("memory-index", "not a pointer: the index holds '- [Title](file.md) — hook' lines only"),
+        ("memory-index", "points at missing gone.md"),
+        ("memory-index", "memory file not listed in MEMORY.md"),
+    ]
+    hooks = [g for g in got if g[0] == "hooks"]
+    got = [g for g in got if g[0] != "hooks"]
+    bad = 0
+    for item in want:
+        if item not in got:
+            print(f"FAIL  missed: {item}")
+            bad += 1
+    for item in got:
+        if item not in want:
+            print(f"FAIL  false finding: {item}")
+            bad += 1
+    if len(hooks) != 1:
+        print(f"FAIL  hooks: a stale pin gave {len(hooks)} findings, want 1")
+        bad += 1
+    print(f"rules-check selftest: {'PASS' if not bad else f'{bad} failure(s)'}")
+    return 1 if bad else 0
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(prog="rules-check", description=__doc__.split("\n\n")[0])
+    ap.add_argument("--root", type=Path, default=CLAUDE, help="folder holding CLAUDE.md and the home memory")
+    ap.add_argument("--selftest", action="store_true", help="prove every FAIL class still fires")
+    args = ap.parse_args()
+    if args.selftest:
+        sys.exit(selftest())
+    root = args.root.expanduser()
+    claude_md, memory = root / "CLAUDE.md", root / MEMORY_REL
+    today = dt.date.today()
+
+    check_dead_paths([claude_md, *sorted(memory.glob("*.md"))], root)
+    check_hooks()
+    check_toolkit(claude_md, root)
+    check_memory_index(memory)
+    check_ledger(today)
+    check_measured(claude_md, today)
+    check_vendored()
+
+    for level, kind, where, message in sorted(findings, key=lambda f: (f[0] != "FAIL", f[1], f[2])):
+        print(f"{level}  {kind:<12} {where}: {message}")
+    fails = sum(1 for f in findings if f[0] == "FAIL")
+    warns = len(findings) - fails
+    print(f"rules-check: {fails} FAIL, {warns} WARN")
+    sys.exit(1 if fails else 0)
+
+
+if __name__ == "__main__":
+    main()

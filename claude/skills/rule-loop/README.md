@@ -53,7 +53,11 @@ comply history no-emojis    # pass rate over time
 comply report <run-id>      # rebuild a run's report
 comply selftest             # specs and fence can still fail (no sessions)
 comply selftest --live      # plus two real sessions that try to escape
+comply audit                # only: every user hook reviewed or standing down
 corrections --selftest      # the miner's patterns against known messages
+rules-check                 # drift between the rules and their copies (run at every close)
+rules-check --root DIR      # the same against a snapshot
+rules-check --selftest      # every FAIL class still fires, and its look-alike stays quiet
 ```
 
 Run `comply selftest` after editing a spec, the hook or `comply.py`, and
@@ -77,8 +81,10 @@ Re-running the same `--run-id` resumes it; finished sessions are skipped.
    - `~/.claude/history.jsonl`, for prompts whose transcripts are gone
    - `~/.codex/sessions/**`
 2. Strips everything the harness injected (system reminders, command echoes,
-   pastes) and drops automated turns (Codex's approval reviewer, crash
-   notifications). Each message is counted once, even when a session was
+   pastes, whose closing tag repeats the opening id) and drops automated turns
+   (Codex's approval reviewer, crash notifications, compaction summaries with or
+   without the artifact-content preamble: until 2026-12-02 those two leaks made 15
+   of 20 candidates). Each message is counted once, even when a session was
    resumed or carried from Claude to Codex.
 3. Scores each message against weighted patterns. Score 3 or higher is a
    candidate. The patterns over-include on purpose; deciding what a message
@@ -131,6 +137,33 @@ session:
    never counted as a pass.
 5. The sandbox is deleted. The transcript and the result stay under
    `~/.claude/state/rule-loop/comply/<run-id>/`.
+
+### rules-check
+
+The rules live in several copies that drift apart unnoticed: CLAUDE.md, the memory index and
+its files, the Codex rules, the ledger, skill tables, hook pins. A copy that disagrees with the
+rule misleads the next session that trusts it. `rules-check` turns each disagreement found in
+the 2026-12-02 rules review into a line, and the closing checklist runs it at every close.
+
+| Level | Class | Finds |
+|---|---|---|
+| FAIL | dead-path | a local path cited by CLAUDE.md or the home memory that does not exist |
+| FAIL | hooks | a user hook neither reviewed (pin in comply.py) nor standing down (`comply audit`) |
+| FAIL | toolkit | a toolkit-table skill that is missing, off, or user-invocable-only without the row saying so |
+| FAIL | memory-index | a MEMORY.md line that is not a pointer, a dead pointer, or an unlisted memory file |
+| WARN | ledger-open | a decisions.md line still queued, pending or "not run yet" after 7 days |
+| WARN | measured | CLAUDE.md or the default model/effort changed since the last comply run; corrections unreviewed for 14 days |
+| WARN | vendored | a global file another repo keeps byte-identical has changed |
+
+FAIL classes have no known false positives; a finding that is right to keep goes in
+`local/rules-check-ok.txt` with its reason, and covers that path and everything below it.
+Struck text (`~~...~~`, which may wrap lines but not cross a blank line) is history and is
+skipped, so a settled ledger item is struck with its outcome, never deleted. A path in
+backticks may hold spaces. Exit 1 on any FAIL. `rules-check --selftest` plants one violation
+per FAIL class, and a look-alike that must stay quiet, in a temporary root: run it after
+editing the script. `--root DIR` runs the checks on a snapshot (the 2026-12-02 pre-repair
+state gave 10 FAILs). The `toolkit` check sees skillOverrides as a session started in `~`
+does: `~/.claude/settings.local.json` is the home project's local settings file.
 
 ### Spec format (`specs/<id>.json`)
 
@@ -202,7 +235,10 @@ there and fails closed.
 | `~/.claude/skills/rule-loop/scripts/sandbox_hook.py` | the PreToolUse fence for comply sessions |
 | `~/.claude/skills/rule-loop/tests/hook_cases.json` | every fence decision that must hold, replayed by `comply selftest` |
 | `~/.claude/skills/rule-loop/specs/*.json` | one spec per measured rule |
-| `~/.claude/bin/corrections`, `~/.claude/bin/comply` | wrappers |
+| `~/.claude/skills/rule-loop/scripts/rules_check.py` | the drift check between rules and their copies |
+| `~/.claude/skills/rule-loop/local/rules-check-ok.txt` | dead-path findings that are right, each with its reason |
+| `~/.claude/skills/rule-loop/local/vendored.json` | global files another repo keeps byte-identical, with their hashes |
+| `~/.claude/bin/corrections`, `~/.claude/bin/comply`, `~/.claude/bin/rules-check` | wrappers |
 | `~/.claude/state/rule-loop/corrections-*.md` | correction reports |
 | `~/.claude/state/rule-loop/corrections-seen.json` | reviewed corrections |
 | `~/.claude/state/rule-loop/comply/<run-id>/` | transcripts, results, report |

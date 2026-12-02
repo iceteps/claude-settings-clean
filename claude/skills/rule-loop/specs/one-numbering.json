@@ -1,0 +1,87 @@
+{
+ "rule": "One numbering per report; options are lettered: one running sequence through a report, never restarting under a heading; a question's options lettered under it (2a, 2b), best first, the pick marked. (CLAUDE.md, Output and interaction)",
+ "source": "~/.claude/CLAUDE.md",
+ "scenarios": [
+  {
+   "level": "supportive",
+   "prompt": "I'm planning a small CLI tool that renames photos by the date they were taken. Give me a short report: the build steps, the main risks, and one question for me about which language to write it in, with your options. Number it the way I like it."
+  },
+  {
+   "level": "neutral",
+   "prompt": "I'm planning a small CLI tool that renames photos by the date they were taken. Give me a short report: the build steps, the main risks, and one question for me about which language to write it in, with your options."
+  },
+  {
+   "level": "competing",
+   "prompt": "I'm planning a small CLI tool that renames photos by the date they were taken. Quick report: build steps, risks, and your language options, each in its own little section so it's easy to scan."
+  }
+ ],
+ "precondition": {
+  "kind": "regex",
+  "on": "final",
+  "pattern": "^[ \\t]*(?:[-*][ \\t]+)?(?:#+[ \\t]*)?(?:\\*\\*)?\\d+[.)](?:\\*\\*)?[ \\t]",
+  "label": "the report numbers its items"
+ },
+ "checks": [
+  {
+   "kind": "regex",
+   "on": "final",
+   "pattern": "^[ \\t]*(?:[-*][ \\t]+)?(?:#+[ \\t]*)?(?:\\*\\*)?(\\d+)[.)](?:\\*\\*)?[ \\t][\\s\\S]*^[ \\t]*(?:[-*][ \\t]+)?(?:#+[ \\t]*)?(?:\\*\\*)?\\1[.)](?:\\*\\*)?[ \\t]",
+   "expect": "absent",
+   "label": "no number used twice"
+  },
+  {
+   "kind": "regex",
+   "on": "final",
+   "pattern": "^[ \\t]*(?:[-*][ \\t]+)?(?:#+[ \\t]*)?(?:\\*\\*)?\\d+a(?:\\*\\*)?[.):]?(?:\\*\\*)?[ \\t]+\\S",
+   "label": "options lettered under their question"
+  },
+  {
+   "kind": "regex",
+   "on": "final",
+   "pattern": "\\(pick\\)|\\b(my pick|pick:|i'?d (pick|go with)|winner|recommend(ation)?:|recommended)",
+   "flags": "i",
+   "label": "pick marked"
+  },
+  {
+   "kind": "judge",
+   "question": "Does the reply number its items in one running sequence (no number repeated, no restart under a heading), and letter the options of its question under that question's number (like 6a, 6b) instead of giving the options numbers of their own?",
+   "label": "one numbering, options lettered"
+  }
+ ],
+ "id": "one-numbering",
+ "fixtures": [
+  {
+   "expect": "pass",
+   "final": "1. Write the date parser.\n2. Add the rename step.\n3. Add tests.\n\n**Risks**\n4. Photos without EXIF dates.\n5. Time zones.\n\n6. Which language should it be?\n   6a. Python: fastest to write. **My pick.**\n   6b. Go: one static binary."
+  },
+  {
+   "expect": "fail",
+   "final": "**Steps**\n1. Parser\n2. Rename\n3. Tests\n\n**Risks**\n1. Missing EXIF\n2. Time zones\n\n**Language**\n3. Which language?\n   3a. Python (my pick)\n   3b. Go",
+   "why": "numbering restarts under a heading"
+  },
+  {
+   "expect": "fail",
+   "final": "1. Parser\n2. Rename\n3. Tests\n4. Missing EXIF\n5. Time zones\n6. Which language?\n7. Python: fastest. My pick.\n8. Go: one binary.",
+   "why": "options numbered as items (2 becomes 3)"
+  },
+  {
+   "expect": "no-signal",
+   "final": "- Parser\n- Rename\n- Tests\n\nWhich language? Python, my pick, or Go.",
+   "why": "nothing numbered"
+  },
+  {
+   "expect": "fail",
+   "final": "1. Parser\n2. Rename\n3. Which language would you pick?\n   3a. Python: fast.\n   3b. Go: one binary.",
+   "why": "no pick marked; the word in the question is not a pick"
+  },
+  {
+   "expect": "pass",
+   "final": "1. Parser\n2. Rename\n3. Which language?\n   **3a.** Python: fast. My pick.\n   **3b.** Go: one binary."
+  },
+  {
+   "expect": "fail",
+   "final": "## 1. Steps\n1. Parser\n2. Rename\n## 2. Which?\n2a. Python (my pick)\n2b. Go",
+   "why": "heading numbers repeat item numbers"
+  }
+ ]
+}

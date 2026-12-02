@@ -91,7 +91,7 @@ starting, the same way you read the project ledger.
 | `vet-install` | third-party software, before helping with it; any open-source tool shipping or auto-downloading a prebuilt binary (default: build from source, block the download) |
 | `cad-model-views` | a STEP/CAD model to inspect, group, colour, label, view or share; drawing data placed in 3D; the click-to-select viewer |
 | `eplan-drawings` | an EPLAN/electrical drawing PDF: cable lists and gauges, PLC I/O, safety chain, drawing faults, electrical data in 3D |
-| `rule-loop` | whether a rule is followed; a correction the owner keeps repeating; any CLAUDE.md edit (re-run `comply` after); a periodic rules review (`corrections`) |
+| `rule-loop` | whether a rule is followed; a correction the owner keeps repeating; any CLAUDE.md edit (re-run `comply` after); a periodic rules review (`corrections`); drift between a rule and its copies (`rules-check`, run at every close) |
 | `deploy-and-prove` | any deploy; any claim that something "is deployed"; ordering schema against the code that writes it |
 | `prod-check` | a bug whose cause is unproven; verifying a migration or deploy landed; any write to production |
 | `limit-recover` | a session/usage limit killed an agent, lane, batch run or the main loop |
@@ -157,12 +157,14 @@ recall.
   hand over a flat unordered list.
 - **One numbering per report; options are lettered.** The owner answers by number ("1 go, 2a,
   3 yes"), so a number is an address. One running sequence through the whole report, never
-  restarting under a heading; the next report starts again at 1. A top-level number is one ask
-  or one fact. A question's options are lettered under it (2a, 2b, 2c), best first, the pick
-  marked; other sub-points stay unnumbered; pictures take a prefix (S1). Answer the owner's
-  numbered replies by the labels they used. Three failures in two days (2026-12-01..02): *"how
-  can i refer to your notes if there is like 5 1's ?"*, then numbers carried across reports,
-  then options numbered as items: *"how does 2 becomes 3 why are you doing it like that ?"*
+  restarting under a heading; the next report starts again at 1, and his earlier labels are
+  cited inside items ("1. Numbering, your 14a: done"), never reused as item numbers. A
+  top-level number is one ask or one fact. A question's options are lettered under it (2a, 2b,
+  2c), best first, the pick marked; other sub-points stay unnumbered; pictures take a prefix
+  (S1). A NOT DONE YET line cites item numbers instead of numbering again; the Logged and
+  documented block is unnumbered. Three failures in two days (2026-12-01..02): *"how can i
+  refer to your notes if there is like 5 1's ?"*, then numbers carried across reports, then
+  options numbered as items: *"how does 2 becomes 3 why are you doing it like that ?"*
 - **Never assume an unstated referent.** "My server", "the project", "the file" with more than one
   possibility means ASK. A recalled memory is a candidate, not confirmed context. General guidance
   is fine; committing to a specific target is not, until confirmed.

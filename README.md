@@ -17,7 +17,7 @@ preferences removed, so it updates whenever the source does.
 
 <!-- inventory:start -->
 
-Generated from the files in this repo: 30 skills, 2 agents, 7 hooks, 5 commands.
+Generated from the files in this repo: 30 skills, 2 agents, 7 hooks, 6 commands.
 
 ### Skills (`claude/skills/`)
 
@@ -82,6 +82,7 @@ Generated from the files in this repo: 30 skills, 2 agents, 7 hooks, 5 commands.
 | `corrections` | Command-line entry point of the `rule-loop` skill (see its README). |
 | `gates` | Run the verification gates against a project WITHOUT installing anything into it. |
 | `pack-skills` | Package global Claude Code skills to share with another person. |
+| `rules-check` | Command-line entry point of the `rule-loop` skill (see its README). |
 
 <!-- inventory:end -->
 

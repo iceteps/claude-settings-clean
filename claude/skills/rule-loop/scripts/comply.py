@@ -72,7 +72,7 @@ USER_SETTINGS = Path.home() / ".claude/settings.json"
 # removes its own marker and week-old markers there.
 # Pinned by content: an edit to a reviewed hook needs a fresh review.
 REVIEWED_USER_HOOKS = {
-    "agent-launch-guard.py": "16d969ab72b317cb97334d1b0faf140698607a1496729344dd1574a8a829292a",
+    "agent-launch-guard.py": "467933cb61b24fcf12ca5faba8728c311df4307bf37d1524b8f25729ba4f48ab",
     "context-guard.py": "93d16bba61ea547fd3e115facfc772c117ce1e94b9b36754be424e53e11164d3",
     "doctrine-nudge.sh": "65d6fb485a0b6c396564befc6a2f8e235da1db6cd51db9e129a99648cad214b9",
     "workflow-log-guard.sh": "fd0719eb13e4188226f312a13a638fc0ab8d340e4780a1dfbf2516d12ce6be55",
@@ -454,15 +454,20 @@ def cmd_run(args) -> None:
     run_id = args.run_id or dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     root = STATE / run_id
     root.mkdir(parents=True, exist_ok=True)
+    settings = json.loads(USER_SETTINGS.read_text())
+    # What "default" meant for this run: rules-check warns when it no longer matches.
     meta = {"specs": [s["id"] for s in specs], "repeat": args.repeat, "model": args.model,
-            "started": str(dt.date.today())}
+            "started": str(dt.date.today()), "settings_model": settings.get("model"),
+            "model_settings": settings.get("modelSettings", {}), "effort_level": settings.get("effortLevel")}
     meta_path = root / "meta.json"
     if meta_path.exists():
         old = json.loads(meta_path.read_text())
-        if {k: old.get(k) for k in ("specs", "repeat", "model")} != \
-                {k: meta[k] for k in ("specs", "repeat", "model")}:
+        # A run started before the default model/effort was recorded resumes on the old keys.
+        keys = ("specs", "repeat", "model") + tuple(
+            k for k in ("settings_model", "model_settings", "effort_level") if k in old)
+        if {k: old.get(k) for k in keys} != {k: meta[k] for k in keys}:
             sys.exit(f"comply: run {run_id} was started with {old}; resume it with the same "
-                     "specs, --repeat and --model, or use a new --run-id")
+                     "specs, --repeat, --model and default model/effort, or use a new --run-id")
         meta = old
     meta_path.write_text(json.dumps(meta, indent=1))
     # A resume retries errored sessions as well as missing ones.
@@ -525,7 +530,9 @@ def report(run_id: str, record: bool = False) -> None:
                         f"{count['no-signal']} | {count['error']} |")
             history.append({"date": meta.get("started", str(dt.date.today())), "run": run_id,
                             "spec": spec_id, "level": level, "model": meta["model"] or "default",
-                            **count})
+                            "settings_model": meta.get("settings_model"),
+                            "model_settings": meta.get("model_settings"),
+                            "effort_level": meta.get("effort_level"), **count})
             for name, r in runs:
                 if r["result"] in ("fail", "error"):
                     bad = [c for c in r["checks"] if c["ok"] is False]
@@ -790,6 +797,13 @@ def cmd_selftest(args) -> None:
     sys.exit(1 if bad else 0)
 
 
+def cmd_audit(args) -> None:
+    """The user-hook audit alone, cheap enough for rules-check to run at every close."""
+    bad = audit_user_hooks()
+    print("audit: " + ("PASS" if not bad else f"{bad} failure(s)"))
+    sys.exit(1 if bad else 0)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(prog="comply", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -803,13 +817,14 @@ def main() -> None:
     r.add_argument("--dry-run", action="store_true")
     st = sub.add_parser("selftest")
     st.add_argument("--live", action="store_true", help="also run one real session against the fence")
+    sub.add_parser("audit", help="only check that every user hook is reviewed or stands down")
     rep = sub.add_parser("report")
     rep.add_argument("run_id")
     h = sub.add_parser("history")
     h.add_argument("spec", nargs="?")
     args = ap.parse_args()
     STATE.mkdir(parents=True, exist_ok=True)
-    {"list": cmd_list, "run": cmd_run, "selftest": cmd_selftest,
+    {"list": cmd_list, "run": cmd_run, "selftest": cmd_selftest, "audit": cmd_audit,
      "report": lambda a: report(a.run_id), "history": cmd_history}[args.cmd](args)
 
 
