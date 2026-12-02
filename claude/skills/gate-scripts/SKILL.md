@@ -77,7 +77,7 @@ when the gates run from outside; the repo copy wins, and unknown keys exit 2.
 | `font-check.mjs` | `fontWeight` with no `fontFamily` | RN-specific: each static weight is its own family name, so a weight alone silently leaves the type system. Zero baseline. |
 | `filemap-check.mjs` | Dead paths cited by the thin `.claude/FILEMAP.md` traps index | The only mechanical FILEMAP check (`filemap` skill). One line and exit 0 when there is no map. |
 | `net-errors-check.mjs` | A caught error stringified and then matched (`String(err).includes`), plus a fixture run of the project's error-classification module against real shapes | Config: `.claude/net-errors.json`. Doctrine: `net-errors.md`, `offline-first-writes` modes A and C. |
-| `pre-commit-gate.sh` | Runs the chain and **blocks the commit** | PreToolUse hook on Bash, matches `git commit`, exempts `--amend`. |
+| `pre-commit-gate.sh` | Runs the chain and **blocks the commit** | PreToolUse hook on Bash; `commit_target.py` (copied beside it) parses the command, so only a real commit of this repo runs the chain; exempts `--amend`. |
 
 Both former "rebuild per project" patterns are now scripts: the error-shape check is
 `net-errors-check.mjs` (keep the predicates in a dependency-free module so it can load

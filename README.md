@@ -17,7 +17,7 @@ preferences removed, so it updates whenever the source does.
 
 <!-- inventory:start -->
 
-Generated from the files in this repo: 30 skills, 2 agents, 6 hooks, 5 commands.
+Generated from the files in this repo: 30 skills, 2 agents, 7 hooks, 5 commands.
 
 ### Skills (`claude/skills/`)
 
@@ -68,6 +68,7 @@ Generated from the files in this repo: 30 skills, 2 agents, 6 hooks, 5 commands.
 | `agent-launch-guard.py` | Agent launch guard: an agent's shell may not start Codex, or Claude headless, by hand. |
 | `backup-delete-guard.py` | Backup delete guard: an agent may not delete a backup without proof that another copy exists. |
 | `boundary-fence.py` | The "stay inside the declared boundary" rule (CLAUDE.md, Doing the work), enforced instead of remembered. |
+| `commit_target.py` | Where a Bash tool call runs `git commit`: one directory per commit, nothing when there is none. |
 | `doctrine-nudge.sh` | A MECHANICAL trigger for knowledge that would otherwise depend on remembering. |
 | `pre-commit-verify.sh` | Runs a project's OWN verification bar before any `git commit`, in every repo, without each repo having to remember to wire it. |
 | `workflow-log-guard.sh` | The logs are append-only, so a Write (full overwrite) to an EXISTING WORKFLOW_LOG.md is blocked. Creating a new one is allowed; appends go through `cat >>` or Edit. |

@@ -36,6 +36,7 @@ In a repository, also follow its CLAUDE.md, .claude/docs/decisions.md and plans/
 - **Never assume a target.** When "the server", "the project" or "the file" could mean more than one thing, ask.
 - **Reuse first.** Before creating a component, route, endpoint or type, search for an existing one and extend it. Say what you reused.
 - **Stay inside the boundary.** When the owner fences the work to a folder, app or branch, write it to `.claude/fence.json` and one line in the project's CLAUDE.md, and ask before any edit outside it.
+- **Keep projects separate.** Work on the current project only. When a machine-wide check flags another project's leftover, name it in one line with its owner and stop. Ask before reading or reusing another project's data, code or logic, naming what and why; the answer covers that use only.
 - **Finish the whole request.** Number every item asked for and mark each done or NOT DONE. Do not stop at a checkpoint to ask about the obvious next step.
 - **Look before asking.** Check the repository and its ledger for existing access and earlier decisions before asking or saying something cannot be done.
 - **A question gets an answer, not an edit.** A question or recon request changes no files. For UI, show a visual and get a yes before changing code.

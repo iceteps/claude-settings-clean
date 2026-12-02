@@ -173,6 +173,15 @@ before any rule covered it. Pass rates: `comply list`.
   a branch, a collaborator's changes), write the fence the same turn into the project's
   `.claude/fence.json` (`allow`/`deny` globs, `why`, `declared`) and one line in its
   CLAUDE.md. The `boundary-fence.py` hook then asks the owner before any edit outside it.
+- **Projects stay separated; crossing needs approval.** Owner directive 2026-12-01:
+  *"we need a separation while if needed to use data/logic from other projects it will
+  require approval"*, after shell-quest's minikube cluster was traced at length inside
+  MYAPP reports (2026-11-29). A session works on its own project only. When a
+  machine-wide check flags another project's
+  leftover, name it in ONE line with its owner and stop: no tracing, fixing or
+  documenting it from here. Reading or reusing another project's data, code or logic
+  is asked first, naming what and why; the answer covers that use only. Findings
+  about the machine itself (accounts, root access) still earn one line at the top.
 - **Finish the whole request.** Number every item the owner asked for; the final report
   marks each done or NOT DONE. "Finish" or "push" covers the whole list, so do not stop at
   a checkpoint to ask about the obvious next step.

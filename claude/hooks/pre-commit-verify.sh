@@ -24,57 +24,80 @@ set -uo pipefail
 [ -n "${COMPLY_SANDBOX:-}" ] && exit 0
 
 payload=$(cat)
-cmd=$(printf '%s' "$payload" | grep -o '"command"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed 's/.*:[[:space:]]*"//; s/"$//')
 
-# Only real commits. An --amend is usually a message fix on an already-verified
-# tree, and re-running a multi-minute chain for it trains people to bypass.
-case "$cmd" in
-  *"git commit"*) ;;
-  *) exit 0 ;;
-esac
-case "$cmd" in
-  *"--amend"*) exit 0 ;;
-esac
-
-root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
-cd "$root" || exit 0
-
-# The project's own gate takes precedence — it knows its bar better than this does.
-if [ -x scripts/hooks/pre-commit-gate.sh ]; then
-  printf '%s' "$payload" | ./scripts/hooks/pre-commit-gate.sh
-  exit $?
+# Where the command runs `git commit`: one directory per commit, none when it
+# runs none (an --amend excepted: a message fix on an already-verified tree).
+# A parser decides, never a text match: matching the raw JSON stopped at the
+# first escaped quote and let a commit through unverified (2026-12-01); see
+# commit_target.py for both failures.
+if ! targets=$(printf '%s' "$payload" | python3 -I "$HOME/.claude/hooks/commit_target.py" 2>/dev/null); then
+  # The parser could not run: gate here by the old text match, never let a commit through unread.
+  case "$payload" in *'git commit'*) targets=$PWD ;; *) exit 0 ;; esac
 fi
+[ -n "$targets" ] || exit 0
 
-[ -f package.json ] || exit 0
+project=$(cd "${CLAUDE_PROJECT_DIR:-/nonexistent}" 2>/dev/null && pwd -P) || project=""
 
-# NO BAR AT ALL — notice it, do not block it.
-#
-# bootstrap.sh stays a deliberate act because it WRITES INTO the repo, and a repo
-# you cloned but do not own must never silently grow your tooling. But a source
-# project with no verification chain should not be able to take a commit in
-# SILENCE either — that silence is how a project goes a year without one.
-#
-# One line, non-blocking. Opt out permanently with: touch .claude/no-gates
-if ! grep -q '"verify"[[:space:]]*:' package.json; then
-  if [ ! -f .claude/no-gates ] && { [ -d src ] || [ -d lib ] || [ -d app ]; }; then
-    echo "note: $(basename "$root") has no \`npm run verify\` chain." >&2
-    echo "      Check it without touching the repo:  gates" >&2
-    echo "      Install the chain into it (own repos): bootstrap.sh in the gate-scripts skill" >&2
-    echo "      Silence for this repo:                 touch .claude/no-gates" >&2
+# Runs the bar of the repo holding $1. Returns 0 to allow, 2 to block.
+gate() {
+  local root out status
+  root=$(cd "$1" 2>/dev/null && git rev-parse --show-toplevel 2>/dev/null) || return 0
+  cd "$root" || return 0
+
+  # The project's own gate takes precedence — it knows its bar better than this does.
+  if [ -x scripts/hooks/pre-commit-gate.sh ]; then
+    # This session's project may wire that gate into its own settings; it then
+    # runs on this same call, and running it here too doubled the bar's time.
+    if [ "$root" = "$project" ] && grep -qs 'scripts/hooks/pre-commit-gate.sh' .claude/settings.json; then
+      return 0
+    fi
+    # The gate reads its repo from CLAUDE_PROJECT_DIR: name the repo committed to,
+    # not the session's project, or it judges (or skips) the wrong one.
+    printf '%s' "$payload" | CLAUDE_PROJECT_DIR="$root" ./scripts/hooks/pre-commit-gate.sh
+    return $?
   fi
-  exit 0
-fi
 
-out=$(npm run --silent verify 2>&1)
-status=$?
-[ $status -eq 0 ] && exit 0
+  [ -f package.json ] || return 0
 
-{
-  echo "COMMIT BLOCKED — \`npm run verify\` failed in $(basename "$root")."
-  echo
-  printf '%s\n' "$out" | tail -40
-  echo
-  echo "Fix the findings, or commit with --amend if this is only a message change"
-  echo "on an already-verified tree. Do not bypass by disabling the hook."
-} >&2
-exit 2
+  # NO BAR AT ALL — notice it, do not block it.
+  #
+  # bootstrap.sh stays a deliberate act because it WRITES INTO the repo, and a repo
+  # you cloned but do not own must never silently grow your tooling. But a source
+  # project with no verification chain should not be able to take a commit in
+  # SILENCE either — that silence is how a project goes a year without one.
+  #
+  # One line, non-blocking. Opt out permanently with: touch .claude/no-gates
+  if ! grep -q '"verify"[[:space:]]*:' package.json; then
+    if [ ! -f .claude/no-gates ] && { [ -d src ] || [ -d lib ] || [ -d app ]; }; then
+      echo "note: $(basename "$root") has no \`npm run verify\` chain." >&2
+      echo "      Check it without touching the repo:  gates" >&2
+      echo "      Install the chain into it (own repos): bootstrap.sh in the gate-scripts skill" >&2
+      echo "      Silence for this repo:                 touch .claude/no-gates" >&2
+    fi
+    return 0
+  fi
+
+  out=$(npm run --silent verify 2>&1)
+  status=$?
+  [ $status -eq 0 ] && return 0
+
+  {
+    echo "COMMIT BLOCKED — \`npm run verify\` failed in $(basename "$root")."
+    echo
+    printf '%s\n' "$out" | tail -40
+    echo
+    echo "Fix the findings, or commit with --amend if this is only a message change"
+    echo "on an already-verified tree. Do not bypass by disabling the hook."
+  } >&2
+  return 2
+}
+
+verdict=0 seen=
+while IFS= read -r directory; do
+  root=$(cd "$directory" 2>/dev/null && git rev-parse --show-toplevel 2>/dev/null) || continue
+  case "$seen" in *"|$root|"*) continue ;; esac  # one bar per repo, however many commits it takes
+  seen="$seen|$root|"
+  ( gate "$root" ) </dev/null  # a bar that reads stdin must not eat the remaining targets
+  case $? in 0) ;; 2) verdict=2 ;; *) [ "$verdict" -eq 2 ] || verdict=1 ;; esac
+done <<< "$targets"
+exit $verdict

@@ -14,20 +14,25 @@
 set -uo pipefail
 
 payload="$(cat)"
-cmd="$(printf '%s' "$payload" | python3 -c 'import json,sys
-try: print(json.load(sys.stdin).get("tool_input",{}).get("command",""))
-except Exception: print("")' 2>/dev/null)"
+# Only guard real commits of THIS repo (an --amend excepted: the message-fix
+# case on an already-verified tree). commit_target.py (copied beside this file
+# by bootstrap.sh, byte-identical to ~/.claude/hooks/commit_target.py) parses the
+# command: a text match ran the whole chain on every command that only MENTIONED
+# git commit, and let one through behind a quote (MYAPP, 2026-12-01).
+if ! targets="$(printf '%s' "$payload" | python3 -I "$(dirname "$0")/commit_target.py" 2>/dev/null)"; then
+  # The parser could not run (missing, broken): gate by the old text match.
+  case "$payload" in *'git commit'*) targets="${CLAUDE_PROJECT_DIR:-.}" ;; *) exit 0 ;; esac
+fi
+project="$(cd "${CLAUDE_PROJECT_DIR:-.}" 2>/dev/null && git rev-parse --show-toplevel 2>/dev/null)" || exit 0
+ours=0
+while IFS= read -r dir; do
+  [ -n "$dir" ] || continue
+  root="$(cd "$dir" 2>/dev/null && git rev-parse --show-toplevel 2>/dev/null)" || continue
+  [ "$root" = "$project" ] && ours=1
+done <<< "$targets"
+[ "$ours" -eq 1 ] || exit 0
 
-# Only guard real commits. `git commit` anywhere in the command line counts,
-# including `a && git commit -F x`.
-case "$cmd" in
-  *"git commit"*) ;;
-  *) exit 0 ;;
-esac
-# --amend on an already-verified tree is the message-fix case; do not re-run.
-case "$cmd" in *"--amend"*) exit 0 ;; esac
-
-cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
+cd "$project" || exit 0
 log="$(mktemp)"; trap 'rm -f "$log"' EXIT
 
 fail=0

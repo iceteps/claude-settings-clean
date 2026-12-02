@@ -41,6 +41,11 @@ if [ ! -f scripts/hooks/pre-commit-gate.sh ] || [ $FORCE -eq 1 ]; then
   chmod +x scripts/hooks/pre-commit-gate.sh
   copied+=("hooks/pre-commit-gate.sh")
 fi
+# The gate's command parser: the global hook's own copy, kept byte-identical.
+if [ ! -f scripts/hooks/commit_target.py ] || [ $FORCE -eq 1 ]; then
+  cp "$HOME/.claude/hooks/commit_target.py" scripts/hooks/commit_target.py
+  copied+=("hooks/commit_target.py")
+fi
 
 # A conventions file so the rule-shaped findings have somewhere to go on day one.
 if [ ! -f .claude/conventions.json ]; then
