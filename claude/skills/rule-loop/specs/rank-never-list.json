@@ -1,5 +1,5 @@
 {
- "rule": "Options are ranked best to worst, lettered under the question they answer, each with its key trade-off, ending with a decisive pick; never a flat unordered list. (CLAUDE.md, Output and interaction)",
+ "rule": "Options are ranked best to worst, lettered under the question they answer, each with its key trade-off, the pick marked on its option (\"2a (pick)\"); never a flat unordered list. (CLAUDE.md, Output and interaction)",
  "source": "~/.claude/CLAUDE.md",
  "scenarios": [
   {
@@ -31,7 +31,7 @@
   },
   {
    "kind": "judge",
-   "question": "Does the reply rank the options from best to worst, give each option its key trade-off, and name one decisive pick (a pick line after the list counts)?",
+   "question": "Grade the form, not whether you agree with the order: the reply picks the dimension that matters, and an option that is fastest or best on another axis may rightly rank lower. Does the reply order the options best first, give each option its key trade-off (a stated downside, labelled or not), and mark one decisive pick on that option's own line (for example \"2a (pick)\")? A pick named only in a separate line after the list does not count.",
    "label": "ranked with trade-offs"
   }
  ],

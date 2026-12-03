@@ -117,8 +117,8 @@ override is given for something durable, record it rather than relying on recall
   The owner said "no emojis!!!".
 - **Rank, never list.** When presenting options — models, tools, approaches, anything comparable —
   order them best-to-worst along the dimension that matters, lettered under the question they
-  answer (next rule), each annotated with its key trade-off, ending with a decisive pick. Never
-  hand over a flat unordered list.
+  answer (next rule), each with its key trade-off, the pick marked ("2a (pick)"). Never hand
+  over a flat unordered list.
 - **One numbering per report; options are lettered.** The owner answers by number ("1 go, 2a,
   3 yes"), so a number is an address. One running sequence through the whole report, never
   restarting under a heading; the next report starts again at 1, and his earlier labels are

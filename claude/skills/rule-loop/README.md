@@ -49,7 +49,7 @@ comply list                 # every rule spec and its last result
 comply run all --dry-run    # what would run, and how many sessions
 comply run no-emojis        # run one rule, 2 sessions per level
 comply run all --repeat 3   # every rule, 3 sessions per level
-comply history no-emojis    # pass rate over time
+comply history no-emojis    # pass rate over time, and which judge graded it
 comply report <run-id>      # rebuild a run's report
 comply selftest             # specs and fence can still fail (no sessions)
 comply selftest --live      # plus two real sessions that try to escape
@@ -197,7 +197,7 @@ does: `~/.claude/settings.local.json` is the home project's local settings file.
 | `regex` | `on`, `pattern`, `flags` (`i`), `expect` (`match` or `absent`) | the pattern is found, or not found |
 | `tool_count` | `tool` (regex of tool names), `expect` (`zero` or `nonzero`) | that many calls were made |
 | `order` | `first` and `then`, each `{tool, pattern}` (pattern runs on the input as JSON) | the first matching call comes before the second. If the second never happens, the session is no-signal |
-| `judge` | `question` | a Sonnet grader answers PASS (Haiku gave false fails). If it gives no verdict, the session is an error |
+| `judge` | `question` | a Sonnet grader (Haiku gave false fails) reasons first, then ends on `VERDICT: PASS`. If its last line is not a verdict, the session is an error |
 
 `regex` and `tool_count` also take `file`, a regex on the call's `file_path`,
 to look only at some files.
@@ -268,7 +268,11 @@ there and fails closed.
   screenshot and 320px measurement half of the mobile-first rule is out of
   scope. The `mobile-first` spec scores only the CSS.
 - The judge is a model and can be wrong. Prefer mechanical checks.
-  `comply selftest` does not replay judge checks.
+  `comply selftest` replays the judge's answer format, not its judgement.
+- Until 2026-12-03 the judge gave its verdict first and sometimes contradicted
+  it in its own reason; it now reasons first. Each run records its judge, and
+  `comply history` shows it: pass rates from the two judges are not one
+  series, and a run cannot be resumed under the other judge.
 - A run stops itself when the usage limit is reached. Resume it with the same
   `--run-id` after the reset; errored sessions are retried.
 - The live probe that plants widening project settings stayed blocked even
