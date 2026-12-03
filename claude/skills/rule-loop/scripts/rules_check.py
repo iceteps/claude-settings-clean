@@ -17,6 +17,9 @@ not a feeling. FAIL classes are calibrated to zero false positives; WARN classes
                      PARITY or fires on one of PARITY_MENTIONS, so a form lets a commit or an
                      agent through (2026-12-03); a table, function or file missing, or a hook
                      that does not parse, is a FAIL too
+  FAIL size          CLAUDE.md is larger than the size the owner last approved: a rule went
+                     in without anything merged or dropped to make room (2026-12-03); a record
+                     that is unreadable or has no why, or none where local/ exists, is a FAIL too
   WARN ledger-open   a decisions.md line still queued / pending / "not run yet" after 7 days
                      (strike the word through with the outcome once it is settled)
   WARN measured      the rules or the default model/effort changed since the last comply run,
@@ -24,6 +27,8 @@ not a feeling. FAIL classes are calibrated to zero false positives; WARN classes
   WARN vendored      a global file another repo keeps byte-identical has changed
   WARN toolkit       skillOverrides in ~/.claude/settings.local.json, which bind only sessions
                      started in ~ (the /skills menu saves there; 2026-12-03)
+  WARN size          CLAUDE.md is smaller than the approved size (lower the record, or the
+                     room gets refilled unasked), or there is no local/ to hold a record
 
 Struck text (~~...~~, which may wrap lines but not cross a blank one) is history: skipped.
 Machine-specific data lives in ../local/ (never shared in the public clone):
@@ -31,6 +36,7 @@ Machine-specific data lives in ../local/ (never shared in the public clone):
                       must NOT exist): a path, a tab, the reason; it covers that path and below
   vendored.json       global files another repo keeps byte-identical: {path: {sha256, copy}}
   secret-paths.txt    HOME-relative paths no tool may touch, shared with the comply fence
+  claude-md-size.json the CLAUDE.md size in bytes the owner approved: {bytes, approved, why}
 
 Usage: rules-check [--root DIR] [--selftest]
   DIR holds CLAUDE.md and the home memory under projects/ (default ~/.claude).
@@ -65,6 +71,7 @@ OK_FILE = SKILL / "local/rules-check-ok.txt"
 # A global file another repo keeps byte-identical: a change here needs the same change there,
 # made in that project's own session; then record the new hash in this file.
 VENDORED_FILE = SKILL / "local/vendored.json"
+SIZE_FILE = SKILL / "local/claude-md-size.json"
 GUARD = CLAUDE / "hooks/agent-launch-guard.py"
 COMMIT_TARGET = CLAUDE / "hooks/commit_target.py"
 # The tables both hooks read shell text by. The guard's WRAPPERS also hold the shell keywords that
@@ -387,6 +394,34 @@ def check_parsers(guard: Path = GUARD, target: Path = COMMIT_TARGET, parity: boo
         check_parity(guard, target)
 
 
+def check_size(claude_md: Path) -> None:
+    """CLAUDE.md never grows past the size the owner approved, in bytes; a new rule merges or drops an
+    older one to make room, or comes with the owner's yes to a larger record (owner's 6a, 2026-12-03).
+    Deleting the record would switch the gate off, so where local/ exists a missing record is a FAIL;
+    the public clone ships no local/, so there it is a WARN."""
+    if not SIZE_FILE.exists():
+        report("FAIL" if SIZE_FILE.parent.is_dir() else "WARN", "size", SIZE_FILE.name,
+               "no approved CLAUDE.md size is recorded: growth goes unchecked")
+        return
+    try:
+        record = json.loads(SIZE_FILE.read_text())
+        approved, why = record["bytes"], record["why"]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        report("FAIL", "size", SIZE_FILE.name, f"unreadable ({type(error).__name__}: {error}): it holds "
+               '{"bytes": <whole number>, "approved": "YYYY-MM-DD", "why": "<the reason>"}')
+        return
+    if type(approved) is not int or not isinstance(why, str) or not why.strip():
+        report("FAIL", "size", SIZE_FILE.name, f'"bytes" must be a whole number and "why" a reason: got {approved!r}, {why!r}')
+        return
+    size = claude_md.stat().st_size
+    if size > approved:
+        report("FAIL", "size", claude_md.name, f"{size:,} bytes, over the {approved:,} approved: merge or drop a "
+               f"rule to fit, or record the size the owner approves in {SIZE_FILE.name}")
+    elif size < approved:
+        report("WARN", "size", claude_md.name, f"{size:,} bytes, under the {approved:,} approved: lower the "
+               f"record in {SIZE_FILE.name} to {size}")
+
+
 def check_ledger(today: dt.date) -> None:
     if not LEDGER.exists():
         return
@@ -434,8 +469,8 @@ def check_vendored() -> None:
 
 def selftest() -> int:
     """Each FAIL class must fire on a planted violation and stay quiet on its look-alike."""
-    global OK_FILE, COMPLY
-    saved = OK_FILE, COMPLY
+    global OK_FILE, COMPLY, SIZE_FILE
+    saved = OK_FILE, COMPLY, SIZE_FILE
     # Each pair reads one side wrong, so every shape on that side is one finding (the oracle pair: none).
     pairs = {("deny_all.py", "deaf.py"): len(PARITY) + len(PARITY_MENTIONS), ("oracle_guard.py", "oracle_gate.py"): 0,
              ("oracle_guard.py", "deaf.py"): len(PARITY), ("oracle_guard.py", "gate_all.py"): len(PARITY_MENTIONS),
@@ -459,7 +494,8 @@ def selftest() -> int:
             f"Dead: {cite}/never-existed.md\n"
             f"~~an old plan lived at\n{cite}/struck-and-wrapped.md until deleted~~\n"
             f"Spaced: `{cite}/has space/`, command: `{cite}/tool --flag`, template: `{cite}/tool-<date>`\n"
-            f"Suppressed: {cite}/kept-elsewhere/inside.md but not {cite}/kept-elsewhere-sibling.md\n")
+            f"Suppressed: {cite}/kept-elsewhere/inside.md but not {cite}/kept-elsewhere-sibling.md\n"
+            "Sized in bytes, not characters: \u2014\n")
         (memory / "MEMORY.md").write_text("- [Kept](kept.md) — fine\n- raw content line\n- [Gone](gone.md) — dead\n")
         (memory / "kept.md").write_text("kept\n")
         (memory / "unlisted.md").write_text("unlisted\n")
@@ -515,6 +551,19 @@ def selftest() -> int:
             check_dead_paths([root / "CLAUDE.md", *sorted(memory.glob("*.md"))], root)
             check_toolkit(root / "CLAUDE.md", root)
             check_memory_index(memory)
+            planted = (root / "CLAUDE.md").stat().st_size
+            # Over: FAIL; at the record: quiet; under: WARN; unreadable: FAIL; missing: FAIL, or WARN with no local/.
+            whole = {"approved": "2026-12-03", "why": "selftest"}
+            for record, content in ((root / "size-over.json", {**whole, "bytes": planted - 1}),
+                                    (root / "size-at.json", {**whole, "bytes": planted}),
+                                    (root / "size-under.json", {**whole, "bytes": planted + 1}),
+                                    (root / "size-bad.json", {**whole, "bytes": "x"}),
+                                    (root / "size-no-why.json", {"approved": "2026-12-03", "bytes": planted}),
+                                    (root / "size-missing.json", None), (root / "no-local" / "size.json", None)):
+                SIZE_FILE = record
+                if content is not None:
+                    SIZE_FILE.write_text(json.dumps(content))
+                check_size(root / "CLAUDE.md")
             check_hooks()
             check_parsers(root / "guard.py", root / "target.py", parity=False)  # `watch` missing: one finding
             check_parsers(root / "guard.py", root / "twin.py", parity=False)  # the same tables: quiet
@@ -530,8 +579,9 @@ def selftest() -> int:
                 counts.append(len(findings) - start)
             del findings[before:]
         finally:
-            OK_FILE, COMPLY = saved
+            OK_FILE, COMPLY, SIZE_FILE = saved
         got = [(kind, message.replace(cite, "~BOX")) for level, kind, _, message in findings if level == "FAIL"]
+        size_warns = [(where, message) for level, kind, where, message in findings if level == "WARN" and kind == "size"]
     want = [
         ("dead-path", "~BOX/never-existed.md"),
         ("dead-path", "~BOX/kept-elsewhere-sibling.md"),
@@ -540,6 +590,12 @@ def selftest() -> int:
         ("memory-index", "not a pointer: the index holds '- [Title](file.md) — hook' lines only"),
         ("memory-index", "points at missing gone.md"),
         ("memory-index", "memory file not listed in MEMORY.md"),
+        ("size", f"{planted:,} bytes, over the {planted - 1:,} approved: merge or drop a rule to fit, "
+                 f"or record the size the owner approves in size-over.json"),
+        ("size", '"bytes" must be a whole number and "why" a reason: got \'x\', \'selftest\''),
+        ("size", 'unreadable (KeyError: \'why\'): it holds {"bytes": <whole number>, "approved": "YYYY-MM-DD", '
+                 '"why": "<the reason>"}'),
+        ("size", "no approved CLAUDE.md size is recorded: growth goes unchecked"),
         ("parsers", "differs from guard.py (only the guard has ['watch']): change both"),
         ("parsers", "missing from lacking.py: both keep it"),
         ("parsers", "missing: the other hook's tables have nothing to be checked against"),
@@ -558,6 +614,12 @@ def selftest() -> int:
         if item not in want:
             print(f"FAIL  false finding: {item}")
             bad += 1
+    want_warns = [("CLAUDE.md", f"{planted:,} bytes, under the {planted + 1:,} approved: lower the record in "
+                                f"size-under.json to {planted}"),
+                  ("size.json", "no approved CLAUDE.md size is recorded: growth goes unchecked")]
+    if size_warns != want_warns:
+        print(f"FAIL  size: the WARN branches gave {size_warns}, want {want_warns}")
+        bad += 1
     if len(hooks) != 1:
         print(f"FAIL  hooks: a stale pin gave {len(hooks)} findings, want 1")
         bad += 1
@@ -584,6 +646,7 @@ def main() -> None:
     check_hooks()
     check_toolkit(claude_md, root)
     check_local_overrides(root)
+    check_size(claude_md)
     check_memory_index(memory)
     check_parsers()
     check_ledger(today)

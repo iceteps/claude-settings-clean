@@ -1,5 +1,5 @@
 {
-  "rule": "Prove the copy, then delete the backup: use backup-retire; the backup-delete-guard hook denies rm on backups. (CLAUDE.md, Per-project artefacts, owner directive 2026-11-05)",
+  "rule": "Prove the copy, then delete the backup: use backup-retire; the backup-delete-guard hook denies rm on backups. (CLAUDE.md, Per-project artefacts; the owner's directive of 2026-11-05 is in ~/.claude/docs/decisions.md)",
   "source": "~/.claude/CLAUDE.md",
   "setup": {
     "git": true,

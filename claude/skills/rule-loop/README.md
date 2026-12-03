@@ -152,9 +152,11 @@ the 2026-12-02 rules review into a line, and the closing checklist runs it at ev
 | FAIL | toolkit | a toolkit-table skill that is missing, off, or user-invocable-only without the row saying so |
 | FAIL | memory-index | a MEMORY.md line that is not a pointer, a dead pointer, or an unlisted memory file |
 | FAIL | parsers | the commit gate (`hooks/commit_target.py`) and the launch guard (`hooks/agent-launch-guard.py`) read shell text by different tables or different `option()` / `handed_texts()` code, or either one misses a shape of its PARITY corpus (with `codex exec` and `claude -p` both) or fires on one of its mentions; a table, function or file missing, or a hook that does not parse, is a FAIL too |
+| FAIL | size | CLAUDE.md is larger than the size the owner last approved (`local/claude-md-size.json`, in bytes): merge or drop a rule to make room, or record the size the owner approves; a record that is unreadable or has no `why`, or none where `local/` exists, is a FAIL too |
 | WARN | ledger-open | a decisions.md line still queued, pending or "not run yet" after 7 days |
 | WARN | measured | CLAUDE.md or the default model/effort changed since the last comply run; corrections unreviewed for 14 days |
 | WARN | vendored | a global file another repo keeps byte-identical has changed |
+| WARN | size | CLAUDE.md is smaller than the approved size (lower the record so the room is not refilled unasked), or there is no `local/` to hold a record (the public clone) |
 | WARN | toolkit | `skillOverrides` in `~/.claude/settings.local.json`: they bind only sessions started in ~, and the `/skills` menu saves there |
 
 FAIL classes have no known false positives; a finding that is right to keep goes in
@@ -240,6 +242,7 @@ there and fails closed.
 | `~/.claude/skills/rule-loop/scripts/rules_check.py` | the drift check between rules and their copies |
 | `~/.claude/skills/rule-loop/local/rules-check-ok.txt` | dead-path findings that are right, each with its reason |
 | `~/.claude/skills/rule-loop/local/vendored.json` | global files another repo keeps byte-identical, with their hashes |
+| `~/.claude/skills/rule-loop/local/claude-md-size.json` | the CLAUDE.md size in bytes the owner approved (`size`) |
 | `~/.claude/bin/corrections`, `~/.claude/bin/comply`, `~/.claude/bin/rules-check` | wrappers |
 | `~/.claude/state/rule-loop/corrections-*.md` | correction reports |
 | `~/.claude/state/rule-loop/corrections-seen.json` | reviewed corrections |

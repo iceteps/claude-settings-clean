@@ -12,8 +12,10 @@ examples, not a full list: `./script` run directly, `echo ... | bash`, `awk` and
 another language's strings, an unquoted heredoc's substitutions, a name built at run time, a variable
 inside a longer word (`bash -c "true; $x"`, which the commit gate reads), a python runner module's option
 that takes a value (`python3 -m cProfile -o out x.py`, `-m coverage run --rcfile rc x.py`), an interpreter
-option missing from its value table (`node --cpu-prof-dir /p x.js`), perl's -E, perl or ruby code attached
-after a digit switch (`perl -0777ne'...'`, never judged), tmux commands other than
+option missing from its value table (`node --cpu-prof-dir /p x.js`), perl's -E, perl or ruby code after a
+digit switch, attached or as the next word (`perl -0777ne'...'`, never judged), a here-string to an interpreter
+that is not a shell (`python3 <<< "..."`), what stdin feeds a runner module (pdb runs it as debugger commands,
+and an unknown command as python), a python package run with -m, tmux commands other than
 new/split/respawn/run/send (if-shell, popup, pipe-pane), their abbreviations and chained commands,
 parallel's value options before its command, and parallel inputs run through `{1}` or `sh -c {}`. It
 catches the mistake, not an adversary. It can also read too much: a python package directory, a script
@@ -110,6 +112,10 @@ SHELL_STDIN_FLAG = re.compile(r"-[A-Za-z]*s[A-Za-z]*")
 PYTHON_MODULE_FLAG = re.compile(r"-[bBdEhiIOPqRsStuvVx]*m\S*")
 # Modules that run the script named after them: python3 -m cProfile probe.py runs probe.py.
 SCRIPT_MODULES = {"cProfile", "profile", "pdb", "trace", "coverage"}
+# cProfile's and profile's options that take a value: their -m is a flag, and the module is the first other word.
+RUNNER_VALUES = {"-o", "-s", "--outfile", "--sort"}
+# Python's own no-value switches; with -I or -P among them, -m never imports from the current folder.
+PYTHON_FLAGS = re.compile(r"-[bBdEhiIOPqRsStuvVx]+")
 # Code attached to its option (python3 -c"...", perl -e'...', node --eval=...): judged, as it runs.
 ATTACHED_CODE = re.compile(r"-[A-Za-z]*?[cepE](.+)|--(?:eval|print)=(.+)", re.S)
 # Code in the same word as its option, past the interpreter's no-value switches only (perl's -i, -M and -I and
@@ -399,6 +405,25 @@ def read_script(path):
         deny(MESSAGE.format(agent=f"an agent from {path}"))
 
 
+def read_module(module):
+    """Deny when the module's top name is a file here that starts an agent: python imports it first, so
+    `python3 -m probe.py` runs probe.py before it fails on the name."""
+    top = module.split(".")[0]
+    if top and os.path.isfile(f"{top}.py"):
+        read_script(f"{top}.py")
+
+
+def feeds(operator, target, files):
+    """The file an input redirection puts on stdin, else None. Each descriptor's file is kept in files, so a copy
+    (<&3, left as <3 once flatten() drops the &) feeds what 3< opened, and <&0 keeps what stdin holds."""
+    if operator.lstrip("0123456789") not in ("<", "<>"):
+        return None
+    source = target[:-1] if target.endswith("-") else target  # <&3- moves 3
+    descriptor = operator.rstrip("<>").lstrip("0") or "0"
+    files[descriptor] = files.get(source.lstrip("0") or "0", target) if source.isdigit() else target
+    return files[descriptor] if descriptor == "0" else None
+
+
 def handed(name, rest):
     """Judge only the words each program runs, so its other arguments stay mentions."""
     for text, _ in handed_texts(name, rest):
@@ -424,8 +449,9 @@ def check(words):
     elif name in INTERPRETERS:
         # The script is the first plain word, unless the code came first: from stdin, a module or an inline option.
         # Past the script or that code, the words are its own arguments: a data file there is never read as code.
-        inline = stdin = fed = None
-        runner = False
+        inline = stdin = fed = runner = None
+        flagged = safe = False  # flagged: past cProfile's or profile's -m flag; safe: -I or -P was given
+        files = {}  # descriptor -> the file an input redirection put there
         values = INTERPRETER_VALUES.get(name, ())
         for index, word in enumerate(rest):
             code = rest[index + 1] if index + 1 < len(rest) else None
@@ -442,20 +468,38 @@ def check(words):
                 judge(code)
                 break
             if index and REDIRECT.fullmatch(rest[index - 1]):
-                fed = word if rest[index - 1].lstrip("0") in ("<", "<>") else fed  # fd 0 only; <> opens it read-write
+                fed = feeds(rest[index - 1], word, files) or fed  # fd 0 only; <> opens it read-write
                 continue
             redirect = REDIRECT.match(word)
-            if redirect and redirect.group().lstrip("0") in ("<", "<>") and redirect.end() < len(word):
-                fed = word[redirect.end():]
+            if redirect and redirect.end() < len(word):
+                fed = feeds(redirect.group(), word[redirect.end():], files) or fed
             if redirect or stdin is not None:
                 continue  # a redirection, or an argument of the code stdin brings (a later -c still wins, above)
+            if word == "-" and runner:
+                break  # a runner module's script named -, a file that is not there: nothing runs
             if word == "/dev/stdin" or (SHELL_STDIN_FLAG.fullmatch(word) if name in SHELLS else word == "-"):
                 stdin = index
                 continue
-            if name.startswith("python") and PYTHON_MODULE_FLAG.fullmatch(word):
-                if (word.partition("m")[2] or code) not in SCRIPT_MODULES:
+            module = None
+            if flagged and not word.startswith("-") and rest[index - 1] not in RUNNER_VALUES:
+                module, flagged = word, False
+            elif name.startswith("python") and inline is None and runner != "trace" and PYTHON_MODULE_FLAG.fullmatch(word):
+                # trace's own -m is --missing, a flag; cProfile's and profile's is a flag before the module.
+                safe = safe or (runner is None and bool({"I", "P"} & set(word.partition("m")[0])))
+                flagged = runner in ("cProfile", "profile") and not word.partition("m")[2]
+                module = None if flagged else word.partition("m")[2] or code
+                if module is None and not flagged:
                     break
-                runner = True  # its own options follow: python3 -m pdb -ccontinue x.py runs x.py
+            elif name.startswith("python") and runner is None and PYTHON_FLAGS.fullmatch(word):
+                safe = safe or bool({"I", "P"} & set(word))
+            if module is not None:
+                if not safe:
+                    read_module(module)  # python imports its top name from here first: -m probe.py runs probe.py
+                if module not in SCRIPT_MODULES:
+                    break
+                runner = module  # its own options follow: python3 -m pdb -ccontinue x.py runs x.py
+            if flagged:
+                continue
             if name in ATTACHED_INLINE and not runner and ATTACHED_INLINE[name].fullmatch(word):
                 inline = index if inline is None else inline  # perl -ne'print' DATA: DATA is its input
             elif code is not None and INLINE_CODE_FLAG.fullmatch(word):
@@ -478,7 +522,7 @@ def check(words):
                 # The script, unreadable from here (a variable, another directory, a stream).
                 break
         else:
-            if fed is not None and inline is None and os.path.isfile(os.path.expanduser(fed)):
+            if fed is not None and inline is None and not flagged and os.path.isfile(os.path.expanduser(fed)):
                 read_script(os.path.expanduser(fed))  # no script, inline code or module: the file fed to stdin is the code
 
 

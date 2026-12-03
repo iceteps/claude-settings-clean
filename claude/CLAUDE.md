@@ -1,27 +1,18 @@
 # Global rules (all projects)
 
-These are the owner's standing work standards (generalized 2026-08-29 from methods proven
-on the reference project). For each, a project-local skill/definition of the same name takes precedence over
-the global one.
+A project-local skill or definition of the same name takes precedence over the global one.
 
 - **The gauntlet is the standing acceptance process for every non-trivial change
-  batch**: loop implementation → adversarial review → fixes until SHIP, then the
-  project's full verification bar (static gates + tests) before any commit.
-  Invoke the `gauntlet` skill for the full process; a project-local gauntlet
-  skill takes precedence over the global one.
-- **Batches of 2+ independent items run as lane sprints** (`lane-sprint` skill):
-  file-ownership partition, single-owner shared resources pre-allocated, one
-  adversarial reviewer per lane, parent applies fixes at integration. Generic
-  `lane` / `lane-reviewer` agents exist globally; project-specific ones win.
-- **Verification goes beyond the gates** (`verify-deep` skill): hand-audit the
-  diff for what gates can't see; capture test suites' REAL exit codes (never
-  through a pipe); test helpers are drift surface too; warning counts are a
-  ratchet driven to a zero baseline.
-- **Audit once, gate forever**: when any audit finds a violation CLASS, encode
-  the lens as a cheap mechanical script in the project's verify chain (FAIL
-  classes calibrated to zero false positives, WARN classes advisory, inline
-  suppressions with written reasons, gate proven by re-injecting the caught
-  violations). Agent audits are for discovering NEW classes only.
+  batch**: implementation → adversarial review → fixes until SHIP, then the project's
+  full verification bar (static gates + tests) before any commit (`gauntlet` skill).
+- **Batches of 2+ independent items run as lane sprints** (`lane-sprint` skill): lanes
+  partitioned by file ownership, one adversarial reviewer per lane, fixes applied by the
+  parent at integration.
+- **Verification goes beyond the gates** (`verify-deep` skill): hand-audit the diff for
+  what gates can't see, and take a suite's REAL exit code, never through a pipe.
+- **Audit once, gate forever**: a violation CLASS found by any audit becomes a cheap
+  mechanical check in the project's verify chain (`gate-scripts` skill), proven by
+  re-injecting what it caught. Agent audits are for discovering NEW classes only.
 - **Every project keeps a decision ledger** (owner directive 2026-08-29): an
   append-only file recording each non-obvious decision — what was chosen, the
   one-line WHY, and what surfaces it binds. Default location
@@ -32,32 +23,15 @@ the global one.
   the reversal reason, not deleted. Purpose: later sessions (and later surfaces
   — web, socials, docs) inherit decisions instead of re-deriving them.
 - **Every substantial project keeps a THIN FILEMAP — a cross-file-traps index,
-  never per-file profiles** (owner decision 2026-09-03, superseding the fat
-  2026-08-29 model; ~~per-file profiles with a hash staleness checker~~ retired
-  after a verified distillation of the reference project's 191 profiles found them ~95% redundant
-  with code comments, hiding two live bugs the map described instead of fixing).
-  The model: an invariant lives as a CODE COMMENT at its binding site; a
-  CROSS-FILE coupling (two files that must move together) gets the comment at
-  BOTH sites plus one index line in `.claude/FILEMAP.md`; API/purpose summaries
-  are banned from the map — they are the drift engine. The only mechanical check
-  is dead cited paths. The code always wins; cite files and lines, never the map.
-  The `filemap` skill carries this model and `gates` runs the dead-path check.
+  never per-file profiles**: an invariant lives as a CODE COMMENT at its binding site; a
+  cross-file coupling (two files that must move together) gets the comment at BOTH sites
+  plus one line in `.claude/FILEMAP.md`; no API or purpose summaries in the map. The code
+  always wins: cite files and lines, never the map. `gates` runs its one check, dead
+  cited paths. This bullet, not the `filemap` skill, is the binding rule.
 - **Any user-facing web surface is MOBILE-FIRST and fully responsive — this is a
-  baseline, never a feature to be requested** (owner directive 2026-08-29:
-  *"lets completly do this for a mobile view and full responsivness i shouldnt
-  ask this of you you should know the standart already"*). Write the PHONE
-  layout as the base rule and let media queries ADD the wider ones; never
-  desktop-first with phone patches. Responsive layout lives in CSS, not in a JS
-  width listener — a layout that is wrong until JS measures the window flashes
-  on every load. Acceptance is MEASURED (the `web-acceptance` skill runs it), never assumed, and on three axes,
-  because each hides what the others miss: (1) no horizontal page scroll at
-  320px; (2) no element overlapping, clipped by an ancestor, or positioned
-  outside the viewport — checked per ELEMENT via getBoundingClientRect, since a
-  page can measure perfectly while text sits on text; (3) every overlay, dialog
-  and dropdown fits the phone and scrolls when taller. Verify in BOTH text
-  directions when the product ships RTL, and LOOK at a screenshot — a numeric
-  assertion that passes on a visibly broken page is the failure this bar exists
-  to catch. Touch targets >= 44px.
+  baseline, never a feature to be requested**: the phone layout is the base CSS rule and
+  media queries ADD the wider ones, never a JS width listener. Acceptance is MEASURED with
+  the `web-acceptance` skill before the page is shown or shipped, then you LOOK at a screenshot.
 - **Deploys and destructive ops are proven, not assumed**: baseline query →
   surgical apply → verify query → idempotent second pass, and schema lands in
   the live environment BEFORE code that writes it ships. Diagnose from live
@@ -99,7 +73,6 @@ starting, the same way you read the project ledger.
 | `store-readiness` | before a store submission; adding a permission, background mode, login provider, user content or data processor |
 | `device-cost-audit` | battery/drain/heat reports; before adding a poll, timer, background task or location feature |
 
-
 **What is automatic and what is not — do not confuse the two:**
 
 - **Automatic:** `~/.claude/hooks/pre-commit-verify.sh` runs a project's own bar
@@ -113,12 +86,9 @@ starting, the same way you read the project ledger.
   why the review paths (`gauntlet`, `verify-deep`, `lane-reviewer`) name the
   doctrine skills explicitly.
 
-**THE TOOLING IS YOURS, NOT THE REPO'S** (owner directive 2026-08-31: *"Tools
-must not be shared"*). Default to `gates`, which runs from `~/.claude` and writes
-nothing into the project — no scripts in its tree, nothing in its pull requests,
-no tooling in a collaborator's checkout. Copy the scripts IN (`bootstrap.sh`)
-only for a repo you own and want CI to enforce. When in doubt, run from outside:
-that is reversible; installing is a decision.
+**THE TOOLING IS YOURS, NOT THE REPO'S.** Default to `gates`, which runs from `~/.claude`
+and writes nothing into the project. Copy the scripts IN (`bootstrap.sh`) only for a repo
+you own and want CI to enforce: running from outside is reversible, installing is a decision.
 
 **When a review finds a CLASS, the deliverable is a gate, not a fix.** A rule the
 compiler cannot enforce goes in `.claude/conventions.json` and is checked by
@@ -127,18 +97,12 @@ each carrying its own `why` and `fix` text so the failure explains itself.
 
 # Standing behavioural rules — ALWAYS active, every project, every session
 
-These were previously held only as project-scoped memories under
-`~/.claude/projects/-home-<you>/memory/`, which meant they silently stopped applying whenever
-the working directory was a project with its own (empty) memory bucket. Owner directive
-2026-08-31: *"i want all global rules always used !! ALWAYS !"* — so they live here, where they
-load in every directory on this machine. The memory files remain as the detailed record; this
-section is the binding copy.
+This section is the binding copy of these rules; the memory files are only their detailed record.
 
-**These apply unless the owner specifically says otherwise for a given piece of work** (same
-directive, 2026-08-31). An explicit in-conversation instruction overrides the rule it contradicts,
-for that work only — it does not repeal the rule for anything else, and the default returns
-afterwards. When an override is given for something durable, record it rather than relying on
-recall.
+**These apply unless the owner specifically says otherwise for a given piece of work.** An
+explicit in-conversation instruction overrides the rule it contradicts, for that work only —
+it does not repeal the rule for anything else, and the default returns afterwards. When an
+override is given for something durable, record it rather than relying on recall.
 
 ## Output and interaction
 
@@ -192,7 +156,7 @@ before any rule covered it. Pass rates: `comply list`.
 - **Stay inside the declared boundary.** When the owner fences the work (a folder, an app,
   a branch, a collaborator's changes), write the fence the same turn into the project's
   `.claude/fence.json` (`allow`/`deny` globs, `why`, `declared`) and one line in its
-  CLAUDE.md. The `boundary-fence.py` hook then asks the owner before any edit outside it.
+  CLAUDE.md; the `boundary-fence.py` hook then asks the owner before any edit outside it.
 - **Projects stay separated; crossing needs approval.** Owner directive 2026-12-01:
   *"we need a separation while if needed to use data/logic from other projects it will
   require approval"*, after shell-quest's minikube cluster was traced at length inside
@@ -234,20 +198,19 @@ before any rule covered it. Pass rates: `comply list`.
 
 ## Per-project artefacts
 
-- **`WORKFLOW_LOG.md` in every repo with non-trivial work.** Append-only, cross-session history.
-  It lives in the repo's gitignored working-docs folder (default `plans/`), **never at the repo
-  root** — verify `.gitignore` covers it first. Never delete or rewrite existing lines; record
-  changes as new dated `Update:` notes. A `Write` to a `WORKFLOW_LOG.md` is blocked by a hook —
-  append with `cat >>` or Edit. Do this proactively, not only when asked.
+- **`WORKFLOW_LOG.md` in every repo with non-trivial work**, kept proactively: append-only
+  cross-session history in the repo's gitignored working-docs folder (default `plans/`;
+  never the repo root; check `.gitignore` first), changes as new dated `Update:` notes,
+  existing lines never deleted or rewritten. `workflow-log-guard.sh` blocks a `Write` to
+  it: append with `cat >>` or Edit.
 - **Code stays extremely neat.** Consistent structure, clear naming, logical grouping, comments
   only where non-obvious, clean imports, no dead code, no sloppy shortcuts.
 - **Snapshot before deletions and big edits**, especially where there is no git history. Print
   what an index-range replace would remove before removing it; after a structural edit, check
   the seam (which functions still exist), not just that the file parses.
-- **Prove the copy, then delete the backup.** Owner directive 2026-11-05, after backups were
-  deleted and their copies checked only afterwards: *"make sure this wont happen again"*. Use
-  `backup-retire`, which checks the bytes first and deletes nothing unless every file is proven.
-  The `backup-delete-guard.py` hook denies deleting backup-looking paths by shell.
+- **Prove the copy, then delete the backup.** Delete a backup only through `backup-retire`,
+  which proves every file's bytes first and otherwise deletes nothing; the
+  `backup-delete-guard.py` hook denies deleting backup-looking paths by shell.
 - **Every tool built for the owner gets a README and a user guide** (what, install, usage, how
   it works), structured to become a small public GitHub repo once the owner calls it finished.
 
