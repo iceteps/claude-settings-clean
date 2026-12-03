@@ -9,8 +9,14 @@ information commands are harmless. The owner's own `! codex ...` never passes th
 It reads the command line, nested shell text (`bash -c`, `eval`, `env -S`, `$(...)`, backticks, a
 heredoc fed to a shell), one variable assignment and one level of script. Not airtight, and these are
 examples, not a full list: `./script` run directly, `echo ... | bash`, `awk` and shell text inside
-another language's strings, an unquoted heredoc's substitutions, a name built at run time. It catches
-the mistake, not an adversary. A hook error denies; text the lexer cannot parse is judged line by line.
+another language's strings, an unquoted heredoc's substitutions, a name built at run time, an interpreter
+option missing from its value table (`node --cpu-prof-dir /p x.js`), perl's -E, tmux commands other than
+new/split/respawn/run/send (if-shell, popup, pipe-pane), their abbreviations and chained commands,
+parallel's value options before its command, and parallel inputs run through `{1}` or `sh -c {}`. It
+catches the mistake, not an adversary. It can also read too much: perl or ruby code attached to its
+option (`perl -ne'...' DATA`), a python package directory or a script that is not a file yet (`python3
+run DATA`) leave DATA in the script's place, and a launch in DATA denies. A hook error denies; text
+the lexer cannot parse is judged line by line.
 Disable: remove its PreToolUse entry from ~/.claude/settings.json.
 """
 import json
@@ -98,9 +104,21 @@ INLINE_CODE_FLAG = re.compile(r"-[A-Za-z]*[cep][A-Za-z]*|--eval|--print")
 CLAUDE_PRINT_FLAG = re.compile(r"-[A-Za-z]*p[A-Za-z]*")
 # Code that comes from elsewhere than a script file: a shell's stdin, python's module past its no-value flags.
 SHELL_STDIN_FLAG = re.compile(r"-[A-Za-z]*s[A-Za-z]*")
-PYTHON_MODULE_FLAG = re.compile(r"-[bBdEhiIOPqRsSuvVx]*m\S*")
+PYTHON_MODULE_FLAG = re.compile(r"-[bBdEhiIOPqRsStuvVx]*m\S*")
+# Modules that run the script named after them: python3 -m cProfile probe.py runs probe.py.
+SCRIPT_MODULES = {"cProfile", "profile", "pdb", "trace", "coverage"}
+# Code attached to its option (python3 -c"...", perl -e'...', node --eval=...): judged, as it runs.
+ATTACHED_CODE = re.compile(r"-[A-Za-z]*?[cepE](.+)|--(?:eval|print)=(.+)", re.S)
+# python's -c past its no-value flags, with the code in the same word: the words after it are its arguments.
+PYTHON_ATTACHED_CODE = re.compile(r"-[bBdEhiIOPqRsStuvVx]*c.+", re.S)
 # A word that names a script even when it cannot be read from here.
 SCRIPT_NAME = re.compile(r"[/$]|\.(?:py|[cm]?js|[cm]?ts|sh|bash|zsh|pl|rb)$")
+# Interpreter options whose value is the next word, so that word is not the script (-r dotenv/config, -o pipefail).
+NODE_VALUES = {"-r", "--require", "--import", "--loader", "--experimental-loader", "-C", "--conditions", "--env-file"}
+INTERPRETER_VALUES = {**dict.fromkeys(("python", "python3"), {"-W", "-X", "--check-hash-based-pycs"}),
+                      **dict.fromkeys(("node", "tsx", "ts-node"), NODE_VALUES), "ruby": {"-I", "-r", "-C", "-E", "--encoding"},
+                      "perl": {"-I"}, **dict.fromkeys(("bash", "sh"), {"-o", "-O", "--rcfile", "--init-file"}),
+                      **dict.fromkeys(("zsh", "dash", "ksh", "fish"), {"-o"}), **dict.fromkeys(("source", "."), {"-p"})}
 ASSIGNMENT = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(.*)", re.S)
 VARIABLE = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?")
 REDIRECT = re.compile(r"\d*[<>]+")
@@ -202,7 +220,8 @@ def flatten(command):
         elif not quote and char == "\n":
             char = ";"
         elif not quote and char == "&" and index and command[index - 1] in "<>":
-            char = "_"  # 2>&1: a descriptor copied, not a command sent to the background
+            index += 1  # 2>&1, >& file: a descriptor copied, not a command sent to the background
+            continue
         out.append(char)
         index += 1
     return "".join(out), lifted
@@ -231,6 +250,7 @@ def segments(command):
         yield current
 
 
+# Kept identical to commit_target.py's: rules-check (SHARED_FUNCTIONS) compares the code.
 def option(word, values, code=()):
     """(the option, its attached value or None) when `word` takes a value by `values` or `code`, else None.
 
@@ -245,6 +265,7 @@ def option(word, values, code=()):
     return None
 
 
+# Kept identical to commit_target.py's: rules-check (SHARED_FUNCTIONS) compares the code.
 def handed_texts(name, args):
     """The shell text a HANDED_TEXT program runs, as (text, the directory it starts in or None). Only these
     words count, so the program's other arguments stay mentions."""
@@ -299,7 +320,9 @@ def handed_texts(name, args):
         return texts
     if command in ("send", "send-keys"):
         return texts + [(word, None) for word in words]
-    return texts + [(" ".join(words), start)]
+    # One word is shell text tmux hands to sh -c; several run directly as a program and its arguments. Both
+    # readings, because the lexer cannot tell tmux's own redirections (2>&1) from the command's words.
+    return texts + [(text, start) for text in dict.fromkeys([" ".join(words), shlex.join(words) if len(words) > 1 else ""]) if text]
 
 
 def program(words):
@@ -355,6 +378,22 @@ def starts_agent(text):
     return bool(STARTS.search(text))
 
 
+def read_script(path):
+    """Deny when the script file at path starts an agent."""
+    # The owner's own tools sandbox what they start, and test files only use fakes.
+    real = os.path.realpath(path)
+    if real.startswith(os.path.expanduser("~/.claude/skills/")) or "/tests/" in real or ".test." in real:
+        return
+    try:
+        with open(path, errors="replace") as handle:
+            script = handle.read(1_000_000)
+    except OSError:
+        # The shell cannot read it either, so nothing starts from it.
+        return
+    if starts_agent(script):
+        deny(MESSAGE.format(agent=f"an agent from {path}"))
+
+
 def handed(name, rest):
     """Judge only the words each program runs, so its other arguments stay mentions."""
     for text, _ in handed_texts(name, rest):
@@ -380,43 +419,60 @@ def check(words):
     elif name in INTERPRETERS:
         # The script is the first plain word, unless the code came first: from stdin, a module or an inline option.
         # Past the script or that code, the words are its own arguments: a data file there is never read as code.
-        inline = None
+        inline = stdin = fed = None
+        values = INTERPRETER_VALUES.get(name, ())
         for index, word in enumerate(rest):
             code = rest[index + 1] if index + 1 < len(rest) else None
+            taken = option(rest[index - 1], values) if index and rest[index - 1].startswith("-") else None
+            if taken and taken[1] is None:
+                # The value of the option before it. A file there runs first (node -r ./setup.js x.js), and the script follows.
+                if stdin is None and inline is None and os.path.isfile(os.path.expanduser(word)):
+                    read_script(os.path.expanduser(word))
+                continue
             if name in SHELLS and word.startswith("<<<"):
                 judge(word[3:] or code or "")
                 break
             if name in SHELLS and code is not None and SHELL_CODE_FLAG.fullmatch(word):
                 judge(code)
                 break
-            if (SHELL_STDIN_FLAG.fullmatch(word) if name in SHELLS else word == "-") or (
-                    name.startswith("python") and PYTHON_MODULE_FLAG.fullmatch(word)):
+            if index and REDIRECT.fullmatch(rest[index - 1]):
+                fed = word if rest[index - 1].lstrip("0123456789") == "<" else fed
+                continue
+            redirect = REDIRECT.match(word)
+            if redirect and redirect.group().lstrip("0123456789") == "<" and redirect.end() < len(word):
+                fed = word[redirect.end():]
+            if redirect or stdin is not None:
+                continue  # a redirection, or an argument of the code stdin brings (a later -c still wins, above)
+            if word == "/dev/stdin" or (SHELL_STDIN_FLAG.fullmatch(word) if name in SHELLS else word == "-"):
+                stdin = index
+                continue
+            if name.startswith("python") and PYTHON_MODULE_FLAG.fullmatch(word) and (
+                    word.partition("m")[2] or code) not in SCRIPT_MODULES:
                 break
             if code is not None and INLINE_CODE_FLAG.fullmatch(word):
                 if starts_agent(f" {code} "):
                     deny(MESSAGE.format(agent="an agent from inline code"))
-                if inline is None and not code.startswith("-"):
+                # A shell's code flag is -c, read above: its -e and -p take none (bash -euo pipefail x.sh).
+                if (inline is None and not code.startswith("-") and not REDIRECT.match(code)
+                        and name not in SHELLS | {"source", "."}):
                     inline = index + 1
+            attached = ATTACHED_CODE.fullmatch(word) if name not in SHELLS | {"source", "."} else None
+            if attached and starts_agent(f" {attached[1] or attached[2]} "):
+                deny(MESSAGE.format(agent="an agent from inline code"))
+            if inline is None and name.startswith("python") and PYTHON_ATTACHED_CODE.fullmatch(word):
+                inline = index
             # The word a code flag took is still read when it is a file, so a loose match (-Xdev) never hides a script.
             if inline is not None and index != inline and not word.startswith("-"):
                 break
-            if not word.startswith("-") and os.path.isfile(word):
-                # The owner's own tools sandbox what they start, and test files only use fakes.
-                real = os.path.realpath(word)
-                if real.startswith(os.path.expanduser("~/.claude/skills/")) or "/tests/" in real or ".test." in real:
-                    break
-                try:
-                    with open(word, errors="replace") as handle:
-                        script = handle.read(1_000_000)
-                except OSError:
-                    # The shell cannot read it either, so nothing starts from it.
-                    break
-                if starts_agent(script):
-                    deny(MESSAGE.format(agent=f"an agent from {word}"))
+            if not word.startswith("-") and os.path.isfile(os.path.expanduser(word)):
+                read_script(os.path.expanduser(word))
                 break
             if not word.startswith("-") and SCRIPT_NAME.search(word) and not os.path.isdir(word):
                 # The script, unreadable from here (a variable, another directory, a stream).
                 break
+        else:
+            if fed is not None and inline is None and os.path.isfile(os.path.expanduser(fed)):
+                read_script(os.path.expanduser(fed))  # no script, inline code or module: the file fed to stdin is the code
 
 
 def expand(word, variables, split):
@@ -446,8 +502,9 @@ def judge(command):
             if match:
                 variables[match[1]] = match[2]
         # Quotes decide whether bash splits a variable ($C exec, bash -c "$x"), and the lexer dropped them.
-        for split in (True, False):
-            check([part for word in words for part in expand(word, variables, split)])
+        for parts in dict.fromkeys(tuple(part for word in words for part in expand(word, variables, split))
+                                   for split in (True, False)):
+            check(list(parts))  # the same words once: a nested check per reading doubled at every depth
 
 
 def main():

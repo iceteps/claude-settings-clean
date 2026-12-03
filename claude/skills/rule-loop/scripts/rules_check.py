@@ -12,10 +12,11 @@ not a feeling. FAIL classes are calibrated to zero false positives; WARN classes
   FAIL memory-index  a MEMORY.md line that is not a pointer, a pointer to a missing file,
                      or a memory file the index does not list
   FAIL parsers       the commit gate (hooks/commit_target.py) and the launch guard
-                     (hooks/agent-launch-guard.py) read shell text by different tables, or
-                     read a shape of PARITY differently, so a form one of them misses lets a
-                     commit or an agent through (2026-12-03); a table or file missing, or a
-                     hook that does not parse, is a FAIL too
+                     (hooks/agent-launch-guard.py) read shell text by different tables or by
+                     different option()/handed_texts() code, or either one misses a shape of
+                     PARITY or fires on one of PARITY_MENTIONS, so a form lets a commit or an
+                     agent through (2026-12-03); a table, function or file missing, or a hook
+                     that does not parse, is a FAIL too
   WARN ledger-open   a decisions.md line still queued / pending / "not run yet" after 7 days
                      (strike the word through with the outcome once it is settled)
   WARN measured      the rules or the default model/effort changed since the last comply run,
@@ -69,11 +70,14 @@ COMMIT_TARGET = CLAUDE / "hooks/commit_target.py"
 # The tables both hooks read shell text by. The guard's WRAPPERS also hold the shell keywords that
 # commit_target.py keeps in KEYWORDS.
 SHARED_TABLES = ("WRAPPERS", "VALUE_OPTIONS", "CODE_OPTIONS", "OWN_ARGUMENT", "PACKAGE_TOOLS", "PACKAGE_RUNS",
-                 "HANDED_TEXT", "TMUX_GLOBAL", "TMUX_VALUES", "SHELLS", "STDIN_SHELL")
-# Shell shapes both hooks must read alike, because equal tables do not make equal code (R1 review,
-# 2026-12-03: 11 of 47 shapes differed). {X} becomes PARITY_COMMIT for the commit gate and
-# PARITY_LAUNCH for the launch guard: the gate finds a commit exactly where the guard denies.
-PARITY_COMMIT, PARITY_LAUNCH = "git commit -m x", "codex exec hi"
+                 "HANDED_TEXT", "TMUX_GLOBAL", "TMUX_VALUES", "SHELLS", "STDIN_SHELL", "OPENER_REDIRECT")
+# The functions both hooks carry verbatim, compared as code: equal tables did not make equal readers.
+SHARED_FUNCTIONS = ("option", "handed_texts")
+# Shell shapes both hooks must read, because equal tables do not make equal code (R1 review,
+# 2026-12-03: 11 of 47 shapes differed). {X} becomes PARITY_COMMIT for the commit gate and each
+# of PARITY_LAUNCHES for the launch guard. Every PARITY shape must fire in both, and every
+# PARITY_MENTIONS shape in neither: agreeing is not enough, both can miss a form alike (R3 review).
+PARITY_COMMIT, PARITY_LAUNCHES = "git commit -m x", ("codex exec hi", "claude -p hi")
 PARITY = (
     "{X}", "env - {X}", "env -i {X}", "timeout 5 {X}", "timeout .5 {X}", "timeout inf {X}", "timeout -k 5 inf {X}",
     "time {{ {X}; }}", "coproc {{ {X}; }}", "nice -10 {X}", "nohup {X} &", "setsid --fork {X}", "stdbuf --output=L {X}",
@@ -93,9 +97,20 @@ PARITY = (
     "tmux run-shell -d 1 '{X}'", "{X} &", "( {X} )", "if true; then {X}; fi", "while false; do {X}; done",
     "case a in a) {X};; esac", "f() {{ {X}; }}; f", "! {X}", "{X} || true", "true && {X}", "echo $( {X} )",
     "echo `{X}`", "cat <<< \"$({X})\"",
-    # Mentions: neither may fire.
+    # R3 review, 2026-12-03.
+    "find . -exec true \\; -exec {X} \\;", "tmux split-window -S bold '{X}'", "tmux split-window -s default '{X}'",
+    "tmux new-window -d {X}", "tmux split-window -h -c '#{{pane_current_path}}' '{X}'", "taskset 2>/dev/null ff {X}",
+    "flock 2>/dev/null /tmp/l {X}", "env -S {X}", "2>&1 {X}", "cat <<'EOF' | bash\n{X}\nEOF",
+    "bash 2>/dev/null <<'EOF'\n{X}\nEOF", "coproc NAME {{ {X}; }}",
+    # R5 review, 2026-12-03: tmux's several-word command, and a variable handed on.
+    "tmux new-session -d -s w bash -c '{X}'", "x='{X}'; trap \"$x\" EXIT", "x='{X}'; watch \"$x\"",
+    "x='{X}'; tmux new -d \"$x\"", "x='{X}'; parallel ::: \"$x\"", "x='{X}'; env -S \"$x\"",
+    "x='{X}'; script -qc \"$x\" /dev/null", "x='{X}'; flock /tmp/l -c \"$x\"",
+)
+PARITY_MENTIONS = (
     "echo '{X}'", "grep -n '{X}' notes.md", "cat >> log <<'EOF'\n{X}\nEOF", "trap 'echo {X}' ERR",
     "parallel grep '{X}' ::: a b", "tmux display-message '{X}'", "tmux new -s '{X}' -d",
+    "x=printf; $x '%s\\n' 'a; {X}'", "cat > deploy/sh <<'EOF'\n{X}\nEOF",
 )
 # Claude Code names a memory bucket after its directory, every character outside [A-Za-z0-9-] a "-".
 MEMORY_REL = Path("projects") / re.sub(r"[^A-Za-z0-9-]", "-", str(HOME)) / "memory"
@@ -261,6 +276,12 @@ def literal_tables(path: Path) -> dict:
     return found
 
 
+def functions(path: Path) -> dict:
+    """The SHARED_FUNCTIONS a Python file defines at module level, as code without its comments."""
+    return {node.name: ast.unparse(node) for node in ast.parse(path.read_text()).body
+            if isinstance(node, ast.FunctionDef) and node.name in SHARED_FUNCTIONS}
+
+
 def load(path: Path):
     """Import a hook from its file without writing a bytecode cache beside it."""
     spec = importlib.util.spec_from_file_location(path.stem.replace("-", "_"), path)
@@ -281,24 +302,33 @@ def guard_denies(guard, command: str) -> bool:
 
 
 def check_parity(guard: Path, target: Path) -> None:
-    """Run PARITY through both hooks: where one finds its program and the other does not, a FAIL."""
+    """Run the corpus through both hooks: a PARITY shape either one misses, or a mention either one fires on, is a FAIL."""
     try:
         launch_guard, commit_gate = load(guard), load(target)
     except Exception as error:
         report("FAIL", "parsers", f"{guard.name}, {target.name}", f"could not load: {type(error).__name__}: {error}")
         return
-    for shape in PARITY:
+    for shape, fires in [(shape, True) for shape in PARITY] + [(shape, False) for shape in PARITY_MENTIONS]:
         try:
             payload = json.dumps({"tool_input": {"command": shape.format(X=PARITY_COMMIT)}, "cwd": "/repo"})
-            commits = bool(commit_gate.targets(payload))
-            launches = guard_denies(launch_guard, shape.format(X=PARITY_LAUNCH))
+            wrong = [] if bool(commit_gate.targets(payload)) == fires else [
+                f"the commit gate {'misses' if fires else 'gates'} it"]
+            wrong += [f"the launch guard {'passes' if fires else 'denies'} it with {launch!r}"
+                      for launch in PARITY_LAUNCHES if guard_denies(launch_guard, shape.format(X=launch)) != fires]
         except Exception as error:
             report("FAIL", "parsers", f"corpus {shape!r}", f"crashed: {type(error).__name__}: {error}")
             continue
-        if commits != launches:
+        if wrong:
             report("FAIL", "parsers", f"corpus {shape!r}",
-                   f"the commit gate {'gates' if commits else 'misses'} it, the launch guard "
-                   f"{'denies' if launches else 'passes'} it: read it alike in both")
+                   "; ".join(wrong) + (": both must read it" if fires else ": a mention, neither may fire"))
+    if hasattr(commit_gate, "self_test"):
+        # The corpus checks that a commit is found, not where: the gate's own self-test checks the directory.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            failed = commit_gate.self_test()
+        if failed:
+            first = next((line for line in out.getvalue().splitlines() if line.startswith("FAIL")), "no FAIL line")
+            report("FAIL", "parsers", target.name, f"its --self-test fails: {first}")
 
 
 def difference(guard, target) -> str:
@@ -308,6 +338,8 @@ def difference(guard, target) -> str:
         sides = [f"only the guard has {sorted(guard - target)}" if guard - target else "",
                  f"only the commit gate has {sorted(target - guard)}" if target - guard else ""]
         return "; ".join(side for side in sides if side)
+    if isinstance(guard, str) and isinstance(target, str):
+        return "the two patterns differ"
     return "missing from one file or not a literal"
 
 
@@ -331,6 +363,13 @@ def check_parsers(guard: Path = GUARD, target: Path = COMMIT_TARGET, parity: boo
         elif a[name] != b[name]:
             report("FAIL", "parsers", f"{target.name}:{name}",
                    f"differs from {guard.name} ({difference(a[name], b[name])}): change both")
+    code_a, code_b = functions(guard), functions(target)
+    for name in SHARED_FUNCTIONS:
+        absent = [path.name for path, code in ((guard, code_a), (target, code_b)) if name not in code]
+        if absent:
+            report("FAIL", "parsers", f"{target.name}:{name}()", f"missing from {' and '.join(absent)}: both keep it")
+        elif code_a[name] != code_b[name]:
+            report("FAIL", "parsers", f"{target.name}:{name}()", f"differs from {guard.name}'s: change both")
     if parity:
         check_parity(guard, target)
 
@@ -384,6 +423,12 @@ def selftest() -> int:
     """Each FAIL class must fire on a planted violation and stay quiet on its look-alike."""
     global OK_FILE, COMPLY
     saved = OK_FILE, COMPLY
+    # Each pair reads one side wrong, so every shape on that side is one finding (the oracle pair: none).
+    pairs = {("deny_all.py", "deaf.py"): len(PARITY) + len(PARITY_MENTIONS), ("oracle_guard.py", "oracle_gate.py"): 0,
+             ("oracle_guard.py", "deaf.py"): len(PARITY), ("oracle_guard.py", "gate_all.py"): len(PARITY_MENTIONS),
+             ("codex_oracle.py", "oracle_gate.py"): len(PARITY), ("deny_everything.py", "oracle_gate.py"): len(PARITY_MENTIONS),
+             ("oracle_guard.py", "failing_gate.py"): 1}
+    counts = []
     with tempfile.TemporaryDirectory(prefix="rules-check-selftest-", dir=CLAUDE / "state") as box:
         root, cite = Path(box), "~/" + str(Path(box).relative_to(HOME))
         memory = root / MEMORY_REL
@@ -405,17 +450,38 @@ def selftest() -> int:
         (root / "ok.txt").write_text(f"{cite}/kept-elsewhere\tplanted suppression\n")
         rest = "".join(f"{name} = set()\n" for name in SHARED_TABLES if name not in ("WRAPPERS", "STDIN_SHELL"))
         rest += 'STDIN_SHELL = re.compile(r"sh")\n'
+        rest += "def option(word):\n    return None\n\n\ndef handed_texts(name, args):\n    return []\n"
         (root / "guard.py").write_text('WRAPPERS = {"sudo", "watch", "if"}\n' + rest)
         (root / "target.py").write_text('WRAPPERS = {"sudo"}\nKEYWORDS = {"if"}\n' + rest)
         (root / "twin.py").write_text('WRAPPERS = {"sudo", "watch"}\nKEYWORDS = {"if"}\n' + rest)
         (root / "lacking.py").write_text('WRAPPERS = {"sudo", "watch"}\nKEYWORDS = {"if"}\n' + rest.replace("PACKAGE_RUNS = set()\n", ""))
+        (root / "no_fn.py").write_text(('WRAPPERS = {"sudo", "watch"}\nKEYWORDS = {"if"}\n' + rest).split("def handed_texts")[0])
+        (root / "drift.py").write_text('WRAPPERS = {"sudo", "watch"}\nKEYWORDS = {"if"}\n'
+                                       + rest.replace("    return []\n", "    return [(args, None)]\n"))
         (root / "broken.py").write_text("WRAPPERS = {\n")
         (root / "deny_all.py").write_text("import json, sys\ndef judge(command):\n    if 'codex' in command:\n"
                                           "        print(json.dumps({'hookSpecificOutput': {'permissionDecision': 'deny'}}))\n"
                                           "        sys.exit(0)\n")
         (root / "deaf.py").write_text("def targets(raw):\n    return []\n")
-        (root / "hears.py").write_text("import json\ndef targets(raw):\n"
-                                       "    return ['/repo'] if 'git commit' in json.loads(raw)['tool_input']['command'] else []\n")
+        (root / "gate_all.py").write_text("def targets(raw):\n    return ['/repo']\n")
+        (root / "deny_everything.py").write_text("import json, sys\ndef judge(command):\n"
+                                                 "    print(json.dumps({'hookSpecificOutput': {'permissionDecision': 'deny'}}))\n"
+                                                 "    sys.exit(0)\n")
+        # An oracle pair that fires on exactly the PARITY shapes: the corpus must stay quiet on it.
+        (root / "oracle_guard.py").write_text(
+            f"import json, sys\nFIRE = {sorted({s.format(X=l) for s in PARITY for l in PARITY_LAUNCHES})!r}\n"
+            "def judge(command):\n    if command in FIRE:\n"
+            "        print(json.dumps({'hookSpecificOutput': {'permissionDecision': 'deny'}}))\n        sys.exit(0)\n")
+        (root / "oracle_gate.py").write_text(
+            f"import json\nFIRE = {sorted({s.format(X=PARITY_COMMIT) for s in PARITY})!r}\n"
+            "def targets(raw):\n    return ['/repo'] if json.loads(raw)['tool_input']['command'] in FIRE else []\n")
+        # The same oracle with only the first launch: the corpus must check every launch.
+        (root / "codex_oracle.py").write_text(
+            f"import json, sys\nFIRE = {sorted({s.format(X=PARITY_LAUNCHES[0]) for s in PARITY})!r}\n"
+            "def judge(command):\n    if command in FIRE:\n"
+            "        print(json.dumps({'hookSpecificOutput': {'permissionDecision': 'deny'}}))\n        sys.exit(0)\n")
+        (root / "failing_gate.py").write_text((root / "oracle_gate.py").read_text()
+                                              + "def self_test():\n    print('FAIL planted')\n    return 1\n")
         stale = root / "comply.py"
         stale.write_text(re.sub(r'("agent-launch-guard\.py": ")[0-9a-f]{64}', r"\g<1>" + "0" * 64, COMPLY.read_text()))
         OK_FILE, COMPLY = root / "ok.txt", stale
@@ -430,11 +496,13 @@ def selftest() -> int:
             check_parsers(root / "guard.py", root / "lacking.py", parity=False)  # a table absent: one finding
             check_parsers(root / "guard.py", root / "gone.py", parity=False)  # a hook missing: one finding
             check_parsers(root / "guard.py", root / "broken.py", parity=False)  # does not parse: one finding
+            check_parsers(root / "guard.py", root / "drift.py", parity=False)  # handed_texts() differs: one finding
+            check_parsers(root / "guard.py", root / "no_fn.py", parity=False)  # handed_texts() absent: one finding
             before = len(findings)
-            check_parity(root / "deny_all.py", root / "deaf.py")  # every shape read differently
-            planted = len(findings) - before
-            check_parity(root / "deny_all.py", root / "hears.py")  # read alike: quiet
-            quiet = len(findings) - before - planted
+            for pair in pairs:
+                start = len(findings)
+                check_parity(root / pair[0], root / pair[1])
+                counts.append(len(findings) - start)
             del findings[before:]
         finally:
             OK_FILE, COMPLY = saved
@@ -451,6 +519,8 @@ def selftest() -> int:
         ("parsers", "missing from lacking.py: both keep it"),
         ("parsers", "missing: the other hook's tables have nothing to be checked against"),
         ("parsers", "does not parse (SyntaxError)"),
+        ("parsers", "differs from guard.py's: change both"),
+        ("parsers", "missing from no_fn.py: both keep it"),
     ]
     hooks = [g for g in got if g[0] == "hooks"]
     got = [g for g in got if g[0] != "hooks"]
@@ -466,10 +536,10 @@ def selftest() -> int:
     if len(hooks) != 1:
         print(f"FAIL  hooks: a stale pin gave {len(hooks)} findings, want 1")
         bad += 1
-    if planted != len(PARITY) or quiet:
-        print(f"FAIL  parsers: the corpus gave {planted} findings on a planted split (want {len(PARITY)}) "
-              f"and {quiet} on a pair that agrees (want 0)")
-        bad += 1
+    for (guard, gate), want_count, count in zip(pairs, pairs.values(), counts):
+        if count != want_count:
+            print(f"FAIL  parsers: the corpus gave {count} findings on {guard} + {gate}, want {want_count}")
+            bad += 1
     print(f"rules-check selftest: {'PASS' if not bad else f'{bad} failure(s)'}")
     return 1 if bad else 0
 

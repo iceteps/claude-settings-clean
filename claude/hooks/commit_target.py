@@ -17,7 +17,8 @@ dropped, `$( )` and backticks run even inside double quotes, a heredoc body is
 data unless a shell reads it. `cd` (scoped to its subshell), `git -C`, `bash -c`,
 `eval`, wrappers (`sudo`, `systemd-run`, `script -c`, `watch` ...) and text handed
 to a program to run (`trap`, `find -exec`, `parallel`, `tmux`) are followed, by
-the guard's own tables: rules-check fails when the two files' tables differ. A
+the guard's own tables and code: rules-check fails when the tables, option() or
+handed_texts() differ. A
 directory known only when the command runs stays the one it runs from. Text it
 cannot read (an unbalanced quote, a heredoc that never closes) falls back to a
 line match over the WHOLE text, naming every `cd` / `-C` / `-D` / `--chdir` directory
@@ -32,8 +33,12 @@ systemd-run without --scope, -d or --working-directory runs in HOME (user) or /
 much, never too little: a directory that does not exist when the hook runs (a cd that
 will fail, a `%h` specifier, a repo the command itself creates) is gated where the text
 starts, and a heredoc whose opener ends in a shell name is read as code, so a commit in
-`ssh host bash <<EOF` or `echo sh <<EOF` runs the local bar. The fallback matches text:
-`gi''t commit` slips past it, and a path such as git/commitlint gates.
+`ssh host bash <<EOF` or `echo sh <<EOF` runs the local bar. Not followed at all: tmux
+commands other than new/split/respawn/run/send (if-shell, popup, pipe-pane), their
+abbreviations and chained commands, parallel's value options before its command, and
+parallel inputs run through `{1}` or `sh -c {}`.
+The fallback matches text: `gi''t commit` slips past it, and a path such as
+git/commitlint gates.
 
 Copies of this file stay byte-identical: ~/.claude/hooks/commit_target.py (the
 global commit hook) and scripts/hooks/commit_target.py in a repo whose own gate
@@ -284,6 +289,7 @@ def resolve(base, path, variables):
     return os.path.normpath(os.path.join(base, expanded))
 
 
+# Kept identical to agent-launch-guard.py's: rules-check (SHARED_FUNCTIONS) compares the code.
 def option(word, values, code=()):
     """(the option, its attached value or None) when `word` takes a value by `values` or `code`, else None.
 
@@ -298,6 +304,7 @@ def option(word, values, code=()):
     return None
 
 
+# Kept identical to agent-launch-guard.py's: rules-check (SHARED_FUNCTIONS) compares the code.
 def handed_texts(name, args):
     """The shell text a HANDED_TEXT program runs, as (text, the directory it starts in or None). Only these
     words count, so the program's other arguments stay mentions."""
@@ -352,7 +359,9 @@ def handed_texts(name, args):
         return texts
     if command in ("send", "send-keys"):
         return texts + [(word, None) for word in words]
-    return texts + [(" ".join(words), start)]
+    # One word is shell text tmux hands to sh -c; several run directly as a program and its arguments. Both
+    # readings, because the lexer cannot tell tmux's own redirections (2>&1) from the command's words.
+    return texts + [(text, start) for text in dict.fromkeys([" ".join(words), shlex.join(words) if len(words) > 1 else ""]) if text]
 
 
 def unwrap(command, i, directory, variables):
@@ -429,14 +438,15 @@ def commits(text, cwd, depth=0):
         i, directory, code = unwrap(command, i, directory, variables)
         if code is not None:
             if depth < MAX_DEPTH:
-                found += commits(code, directory, depth + 1)
+                found += commits(expand(code, variables), directory, depth + 1)  # env -S "$x", watch "$x"
         elif i < len(command):
             name, args = os.path.basename(command[i]), command[i + 1:]
             program = expand(command[i], variables)
             if program != command[i] and VARIABLE.fullmatch(command[i]) and depth < MAX_DEPTH:
-                found += commits(" ".join([program, shlex.join(args)]), directory, depth + 1)  # `$cmd args`: its words run
+                # `$cmd args`: the variable's words run, and its arguments stay arguments.
+                found += commits(" ".join([program, shlex.join(args)]), directory, depth + 1)
             elif name in ("cd", "pushd"):
-                target = next((arg for arg in args if not arg.startswith("-") or arg == "-"), "~")
+                target = next((arg for arg in own_arguments(args) if not arg.startswith("-") or arg == "-"), "~")
                 if name == "pushd":
                     pushed.append(here)
                 here, previous = (previous, here) if target == "-" else (resolve(here, target, variables), here)
@@ -459,13 +469,26 @@ def commits(text, cwd, depth=0):
             elif name in HANDED_TEXT and depth < MAX_DEPTH:
                 found += handed(name, args, directory, depth, variables)
             elif name == "git":
-                found += git_commit(args, directory, variables)
+                found += git_commit(own_arguments(args), directory, variables)
         for char in separator:
             if char == "(":
                 subshells.append(here)
             elif char == ")" and subshells:
                 here = subshells.pop()
     return found
+
+
+def own_arguments(args):
+    """A program's own arguments: a redirection (its descriptor mark, operator and target) is the shell's."""
+    own, k = [], 0
+    while k < len(args):
+        if set(args[k]) <= set("<>&") and ("<" in args[k] or ">" in args[k]):
+            k += 2  # git 2>/dev/null commit, cd 2>/dev/null /o
+            continue
+        if args[k] != FD_MARK:
+            own.append(args[k])
+        k += 1
+    return own
 
 
 def git_commit(args, here, variables):
@@ -489,9 +512,11 @@ def git_commit(args, here, variables):
 
 def handed(name, args, here, depth, variables):
     """Commits in the text a program runs later (handed_texts); it runs from `here`, or from the
-    directory tmux is told to start it in."""
+    directory tmux is told to start it in, unless tmux expands that itself (#{pane_current_path})."""
+    args = [expand(arg, variables) if VARIABLE.fullmatch(arg) else arg for arg in args]  # trap "$x", tmux new "$x"
     return [directory for text, start in handed_texts(name, args)
-            for directory in commits(text, resolve(here, start, variables) if start and "#{" not in start else here, depth + 1)]
+            for directory in commits(text, resolve(here, start, variables) if start and "#{" not in start else here,
+                                     depth + 1)]
 
 
 def fallback(text, cwd):
@@ -670,7 +695,35 @@ SELF_TEST = [
     ("x='git commit -m x'; eval \"$x\"", ["/repo"]),
     ("x='git commit -m x'; $x", ["/repo"]),
     ("x='git commit -m x'; bash -c \"$x\"", ["/repo"]),
+    # R3 review, 2026-12-03: each line here was misread before it.
+    ("find . -exec true \\; -exec git commit -m x \\;", ["/repo"]),
+    ("tmux split-window -S bold 'git commit -m x'", ["/repo"]),
+    ("tmux split-window -s default -c /w 'git commit -m x'", ["/w"]),
+    ("tmux split-window -h -c '#{pane_current_path}' 'git commit -m x'", ["/repo"]),
+    ("tmux new-window git -c user.name=x commit -m y", ["/repo"]),
+    ("tmux new-window -d git -C /c commit -m x", ["/c"]),
+    ("tmux respawnp -k git commit --amend --no-edit", []),
+    ("taskset 2>/dev/null ff git commit -m x", ["/repo"]),
+    ("flock 2>/dev/null /tmp/lk git commit -m x", ["/repo"]),
+    ("x=printf; $x '%s\\n' 'a; git commit -m x'", []),
+    ("env -S git commit -m x", ["/repo"]),
+    ("cat <<'EOF' | bash\ngit commit -m x\nEOF", ["/repo"]),
+    ("bash 2>/dev/null <<'EOF'\ngit commit -m x\nEOF", ["/repo"]),
+    ("cat > deploy/sh <<'EOF'\ngit commit -m x\nEOF", []),
+    ("coproc NAME { git commit -m x; }", ["/repo"]),
+    # R5 review, 2026-12-03.
+    ("tmux new-session -d -s w bash -c 'git commit -m x'", ["/repo"]),
+    ("x='git commit -m x'; trap \"$x\" EXIT", ["/repo"]),
+    ("x='git commit -m x'; script -qc \"$x\" /dev/null", ["/repo"]),
+    ("git 2>/dev/null commit -m x", ["/repo"]),
+    ("git -C /a 2>&1 commit -m x", ["/a"]),
+    ("cd 2>/dev/null /o && git commit -m x", ["/o"]),
 ]
+
+
+def gate_targets(raw):
+    """The hook's reading, live: a directory that does not exist is gated where the text starts."""
+    return targets(raw, live=True)
 
 
 def self_test():
@@ -684,7 +737,7 @@ def self_test():
         failures += 1
         print("FAIL a payload that is not JSON is read as the command itself")
     missing = json.dumps({"tool_input": {"command": "cd /nonexistent/x && git commit -m x"}, "cwd": os.getcwd()})
-    if targets(missing, live=True) != [os.getcwd()]:
+    if gate_targets(missing) != [os.getcwd()]:
         failures += 1
         print("FAIL a directory that does not exist is gated where the text starts")
     print(f"commit_target self-test: {len(SELF_TEST) + 2 - failures} passed, {failures} failed")
@@ -694,7 +747,7 @@ def self_test():
 def main():
     if sys.argv[1:] == ["--self-test"]:
         sys.exit(self_test())
-    found = targets(sys.stdin.read(), live=True)
+    found = gate_targets(sys.stdin.read())
     if found:
         print("\n".join(found))
 

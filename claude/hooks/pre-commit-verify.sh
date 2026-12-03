@@ -36,6 +36,7 @@ payload=$(cat)
 # A parser decides, never a text match: matching the raw JSON stopped at the
 # first escaped quote and let a commit through unverified (2026-12-01); see
 # commit_target.py for both failures.
+# Kept in step with gate-scripts/scripts/pre-commit-gate.sh and MYAPP's scripts/hooks/pre-commit-gate.sh.
 err=$(mktemp 2>/dev/null) || err=""
 if ! targets=$(printf '%s' "$payload" | python3 -I "$HOME/.claude/hooks/commit_target.py" 2>"${err:-/dev/null}"); then
   # The parser could not run or failed on this command, so where a commit lands is unknown: block,

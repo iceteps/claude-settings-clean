@@ -19,6 +19,7 @@ payload="$(cat)"
 # by bootstrap.sh, byte-identical to ~/.claude/hooks/commit_target.py) parses the
 # command: a text match ran the whole chain on every command that only MENTIONED
 # git commit, and let one through behind a quote (MYAPP, 2026-12-01).
+# Kept in step with ~/.claude/hooks/pre-commit-verify.sh and each repo's copy (MYAPP's scripts/hooks/).
 err="$(mktemp 2>/dev/null)" || err=""
 if ! targets="$(printf '%s' "$payload" | python3 -I "$(dirname "$0")/commit_target.py" 2>"${err:-/dev/null}")"; then
   # The parser could not run or failed on this command, so where a commit lands is unknown: block, never
