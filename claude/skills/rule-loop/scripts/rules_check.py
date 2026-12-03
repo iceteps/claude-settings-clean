@@ -106,6 +106,12 @@ PARITY = (
     "tmux new-session -d -s w bash -c '{X}'", "x='{X}'; trap \"$x\" EXIT", "x='{X}'; watch \"$x\"",
     "x='{X}'; tmux new -d \"$x\"", "x='{X}'; parallel ::: \"$x\"", "x='{X}'; env -S \"$x\"",
     "x='{X}'; script -qc \"$x\" /dev/null", "x='{X}'; flock /tmp/l -c \"$x\"",
+    # R6 review, 2026-12-03: a value spliced into single-quoted text as syntax hid what followed it.
+    "t='#1'; script -qc 'echo $t; {X}' /dev/null", "t='#1'; flock /tmp/l -c 'echo $t; {X}'",
+    "t='#1'; watch 'echo $t; {X}'", "t='#1'; env -S 'echo $t; {X}'", "t='#1'; bash -c 'echo $t; {X}'",
+    "t='#1'; eval 'echo $t; {X}'", ">& /tmp/l {X}",
+    # Not here: a variable inside a longer word (`bash -c "true; $x"`). The gate reads it, the guard does not
+    # (a written limit in its docstring, 2026-12-03), so the shape would fail until the guard reads it too.
 )
 PARITY_MENTIONS = (
     "echo '{X}'", "grep -n '{X}' notes.md", "cat >> log <<'EOF'\n{X}\nEOF", "trap 'echo {X}' ERR",
@@ -321,14 +327,21 @@ def check_parity(guard: Path, target: Path) -> None:
         if wrong:
             report("FAIL", "parsers", f"corpus {shape!r}",
                    "; ".join(wrong) + (": both must read it" if fires else ": a mention, neither may fire"))
-    if hasattr(commit_gate, "self_test"):
-        # The corpus checks that a commit is found, not where: the gate's own self-test checks the directory.
-        out = io.StringIO()
+    # The corpus checks that a commit is found, not where: the gate's own self-test checks the directory. It is
+    # called by name (commit_target.py's self_test()), so a gate without one is a FAIL, never a skip.
+    if not hasattr(commit_gate, "self_test"):
+        report("FAIL", "parsers", target.name, "has no self_test(): the directory a commit is gated in goes unchecked")
+        return
+    out = io.StringIO()
+    try:
         with contextlib.redirect_stdout(out):
             failed = commit_gate.self_test()
-        if failed:
-            first = next((line for line in out.getvalue().splitlines() if line.startswith("FAIL")), "no FAIL line")
-            report("FAIL", "parsers", target.name, f"its --self-test fails: {first}")
+    except Exception as error:
+        report("FAIL", "parsers", target.name, f"its --self-test crashed: {type(error).__name__}: {error}")
+        return
+    if failed:
+        first = next((line for line in out.getvalue().splitlines() if line.startswith("FAIL")), "no FAIL line")
+        report("FAIL", "parsers", target.name, f"its --self-test fails: {first}")
 
 
 def difference(guard, target) -> str:
@@ -427,7 +440,9 @@ def selftest() -> int:
     pairs = {("deny_all.py", "deaf.py"): len(PARITY) + len(PARITY_MENTIONS), ("oracle_guard.py", "oracle_gate.py"): 0,
              ("oracle_guard.py", "deaf.py"): len(PARITY), ("oracle_guard.py", "gate_all.py"): len(PARITY_MENTIONS),
              ("codex_oracle.py", "oracle_gate.py"): len(PARITY), ("deny_everything.py", "oracle_gate.py"): len(PARITY_MENTIONS),
-             ("oracle_guard.py", "failing_gate.py"): 1}
+             ("oracle_guard.py", "failing_gate.py"): 1, ("oracle_guard.py", "no_self_test.py"): 1,
+             ("oracle_guard.py", "raising_self_test.py"): 1, ("oracle_guard.py", "unloadable.py"): 1,
+             ("oracle_guard.py", "crashing_gate.py"): len(PARITY) + len(PARITY_MENTIONS)}
     counts = []
     with tempfile.TemporaryDirectory(prefix="rules-check-selftest-", dir=CLAUDE / "state") as box:
         root, cite = Path(box), "~/" + str(Path(box).relative_to(HOME))
@@ -462,8 +477,11 @@ def selftest() -> int:
         (root / "deny_all.py").write_text("import json, sys\ndef judge(command):\n    if 'codex' in command:\n"
                                           "        print(json.dumps({'hookSpecificOutput': {'permissionDecision': 'deny'}}))\n"
                                           "        sys.exit(0)\n")
-        (root / "deaf.py").write_text("def targets(raw):\n    return []\n")
-        (root / "gate_all.py").write_text("def targets(raw):\n    return ['/repo']\n")
+        passing = "def self_test():\n    return 0\n"
+        (root / "deaf.py").write_text("def targets(raw):\n    return []\n" + passing)
+        (root / "gate_all.py").write_text("def targets(raw):\n    return ['/repo']\n" + passing)
+        (root / "crashing_gate.py").write_text("def targets(raw):\n    raise ValueError('planted')\n" + passing)
+        (root / "unloadable.py").write_text("raise ImportError('planted')\n")
         (root / "deny_everything.py").write_text("import json, sys\ndef judge(command):\n"
                                                  "    print(json.dumps({'hookSpecificOutput': {'permissionDecision': 'deny'}}))\n"
                                                  "    sys.exit(0)\n")
@@ -475,6 +493,10 @@ def selftest() -> int:
         (root / "oracle_gate.py").write_text(
             f"import json\nFIRE = {sorted({s.format(X=PARITY_COMMIT) for s in PARITY})!r}\n"
             "def targets(raw):\n    return ['/repo'] if json.loads(raw)['tool_input']['command'] in FIRE else []\n")
+        (root / "no_self_test.py").write_text((root / "oracle_gate.py").read_text())
+        (root / "oracle_gate.py").write_text((root / "oracle_gate.py").read_text() + passing)
+        (root / "raising_self_test.py").write_text((root / "oracle_gate.py").read_text()
+                                                   + "def self_test():\n    raise RuntimeError('planted')\n")
         # The same oracle with only the first launch: the corpus must check every launch.
         (root / "codex_oracle.py").write_text(
             f"import json, sys\nFIRE = {sorted({s.format(X=PARITY_LAUNCHES[0]) for s in PARITY})!r}\n"

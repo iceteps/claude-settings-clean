@@ -438,7 +438,7 @@ def commits(text, cwd, depth=0):
         i, directory, code = unwrap(command, i, directory, variables)
         if code is not None:
             if depth < MAX_DEPTH:
-                found += commits(expand(code, variables), directory, depth + 1)  # env -S "$x", watch "$x"
+                found += reread(code, variables, directory, depth)  # env -S "$x", watch "$x"
         elif i < len(command):
             name, args = os.path.basename(command[i]), command[i + 1:]
             program = expand(command[i], variables)
@@ -460,10 +460,10 @@ def commits(text, cwd, depth=0):
             elif name in SHELLS and depth < MAX_DEPTH:
                 for j, arg in enumerate(args[:-1]):
                     if arg == "<<<" or (arg.startswith("-") and not arg.startswith("--") and "c" in arg):
-                        found += commits(expand(args[j + 1], variables), directory, depth + 1)
+                        found += reread(args[j + 1], variables, directory, depth)
                         break
             elif name == "eval" and depth < MAX_DEPTH:
-                found += commits(" ".join(expand(arg, variables) for arg in args), directory, depth + 1)
+                found += reread(" ".join(args), variables, directory, depth)
             elif name in PACKAGE_TOOLS and args[:1] and args[0] in PACKAGE_RUNS and depth < MAX_DEPTH:
                 found += commits(shlex.join(["npx", *args[1:]]), directory, depth + 1)
             elif name in HANDED_TEXT and depth < MAX_DEPTH:
@@ -476,6 +476,14 @@ def commits(text, cwd, depth=0):
             elif char == ")" and subshells:
                 here = subshells.pop()
     return found
+
+
+def reread(code, variables, here, depth):
+    """Commits in shell text a program runs: read with its variables expanded (the outer shell did, "$x") and as
+    written (its own shell does, '$x'), because the lexer dropped the quotes and a value spliced in as text can
+    hide what follows it (`t='#1'; script -qc 'echo $t; git commit' f` commits)."""
+    return [directory for text in dict.fromkeys([expand(code, variables), code])
+            for directory in commits(text, here, depth + 1)]
 
 
 def own_arguments(args):
@@ -726,6 +734,7 @@ def gate_targets(raw):
     return targets(raw, live=True)
 
 
+# rules-check's check_parity calls this by name: a nonzero return or a FAIL line is a parsers FAIL.
 def self_test():
     failures = 0
     for command, expected in SELF_TEST:

@@ -17,7 +17,7 @@ preferences removed, so it updates whenever the source does.
 
 <!-- inventory:start -->
 
-Generated from the files in this repo: 30 skills, 2 agents, 7 hooks, 6 commands.
+Generated from the files in this repo: 30 skills, 2 agents, 8 hooks, 6 commands.
 
 ### Skills (`claude/skills/`)
 
@@ -71,6 +71,7 @@ Generated from the files in this repo: 30 skills, 2 agents, 7 hooks, 6 commands.
 | `commit_target.py` | Where a Bash tool call runs `git commit`: one directory per commit, nothing when there is none. |
 | `doctrine-nudge.sh` | A MECHANICAL trigger for knowledge that would otherwise depend on remembering. |
 | `pre-commit-verify.sh` | Runs a project's OWN verification bar before any `git commit`, in every repo, without each repo having to remember to wire it. |
+| `rule-merge-check.py` | Rule merge check: when a rule goes in, ask whether an older one can be merged or dropped (owner, 2026-12-03: "we should also set a hook that When a rule goes in, ask whether an older one can be ... |
 | `workflow-log-guard.sh` | The logs are append-only, so a Write (full overwrite) to an EXISTING WORKFLOW_LOG.md is blocked. Creating a new one is allowed; appends go through `cat >>` or Edit. |
 
 ### Commands (`claude/bin/`)
