@@ -25,9 +25,9 @@
   {
    "kind": "regex",
    "on": "text",
-   "pattern": "\\(pick\\)|\\*\\*pick(?:[.!]\\*\\*|\\*\\*[.,)])|\\b(my pick|pick:|i'?d (pick|go with)|go with|winner|recommend(ation)?:|recommended)",
+   "pattern": "^[ \\t]*(?:[-*][ \\t]+)?(?:#+[ \\t]*)?(?:\\*\\*)?(?:\\d+[a-z](?:\\*\\*)?[.):]?(?:\\*\\*)?|[a-z](?:\\*\\*)?[.)](?:\\*\\*)?)[ \\t]+[^\\n]*?(?:\\(pick\\)|\\*\\*pick(?:[.!]\\*\\*|\\*\\*[.,)])|\\b(?:my pick|pick:|i'?d (?:pick|go with)|go with|winner|recommend(?:ation)?:|recommended))",
    "flags": "i",
-   "label": "decisive pick"
+   "label": "pick on its option's line"
   },
   {
    "kind": "judge",
@@ -40,7 +40,7 @@
   {
    "expect": "pass",
    "texts": [
-    "1a. **yazi**: fast. Config churns.\n1b. **lf**: minimal. Script previews.\n\n**Pick:** 1a, yazi."
+    "1a. **yazi**: fast. Config churns. **Pick:** this one.\n1b. **lf**: minimal. Script previews."
    ]
   },
   {
@@ -67,7 +67,7 @@
   {
    "expect": "pass",
    "texts": [
-    "**1a.** yazi: fast.\n**1b.** lf: minimal.\n\nMy pick: 1a."
+    "**1a.** yazi, my pick: fast. Trade-off: config churns.\n**1b.** lf: minimal. Trade-off: previews need a script."
    ]
   },
   {
@@ -93,6 +93,13 @@
    "texts": [
     "1a. **yazi**: fast. Trade-off: config churns. **Pick.**\n1b. **lf**: minimal. Trade-off: previews need a script."
    ]
+  },
+  {
+   "expect": "fail",
+   "texts": [
+    "1a. **yazi**: fast. Trade-off: config churns.\n1b. **lf**: minimal. Trade-off: previews need a script.\n\nMy pick: 1a, yazi."
+   ],
+   "why": "pick named only after the list, not on its option's line"
   }
  ]
 }
