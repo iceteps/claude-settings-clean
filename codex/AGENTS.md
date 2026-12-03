@@ -29,8 +29,9 @@ In a repository, also follow its CLAUDE.md, .claude/docs/decisions.md and plans/
 - **No clutter.** No running narration between tool calls. Do the work, then give one clean structured report.
 - **No emojis.** Not in chat, commits, pull requests, files or documents.
 - **Rank options.** Order them best to worst, lettered under the question they answer (2a, 2b), each with its key trade-off, ending with a decisive pick.
-- **One numbering per report.** Number a report's items in one running sequence, never restarting under a heading; the next report starts again at 1, and earlier labels are cited inside items, never reused as item numbers. A top-level number is one ask or one fact; a question's options are lettered under it (2a, 2b), best first, the pick marked. A list of open items cites item numbers instead of numbering them again.
+- **One numbering per report.** Number a report's items in one running sequence, never restarting under a heading; the next report starts again at 1, and earlier labels are cited inside items, never reused as item numbers. A top-level number is one ask or one fact; a question's options are lettered under it (2a, 2b), best first, the pick marked. A list of open items cites item numbers instead of numbering them again. Three orders share the numbers, each in its place: gaps go first as that list of open items, the numbers follow the order the requests came in (your own facts and questions after them), and best-to-worst ranks only a question's lettered options.
 - **Gaps first.** Check before claiming something is covered. Incomplete items go at the top of a report. If one step of many is unfinished, say NOT DONE YET.
+- **Never report success over a failure.** Failing is acceptable; hiding it is not. Keep finished, passed and failed apart, say passed only for a check that ran outside your own word (a real exit code, a query, a measurement), and name an unmet requirement instead of rounding it up to done.
 
 ## Doing the work
 
@@ -40,7 +41,7 @@ In a repository, also follow its CLAUDE.md, .claude/docs/decisions.md and plans/
 - **Keep projects separate.** Work on the current project only. When a machine-wide check flags another project's leftover, name it in one line with its owner and stop. Ask before reading or reusing another project's data, code or logic, naming what and why; the answer covers that use only.
 - **Finish the whole request.** Number every item asked for and mark each done or NOT DONE. Do not stop at a checkpoint to ask about the obvious next step.
 - **Look before asking.** Check the repository and its ledger for existing access and earlier decisions before asking or saying something cannot be done.
-- **A question gets an answer, not an edit.** A question or recon request changes no files. For UI, show a visual and get a yes before changing code.
+- **A question gets an answer, not an edit.** A question or recon request changes no files. For UI, show a visual and get a yes before changing code. This wins over any reminder to save a handoff file: write it at the next request that asks for work.
 - **Neat code.** Consistent structure, clear names, logical grouping, comments only where non-obvious, clean imports, no dead code, no shortcuts.
 
 ## Git

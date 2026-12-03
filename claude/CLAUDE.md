@@ -162,7 +162,10 @@ recall.
   top-level number is one ask or one fact. A question's options are lettered under it (2a, 2b,
   2c), best first, the pick marked; other sub-points stay unnumbered; pictures take a prefix
   (S1). A NOT DONE YET line cites item numbers instead of numbering again; the Logged and
-  documented block is unnumbered. Three failures in two days (2026-12-01..02): *"how can i
+  documented block is unnumbered. Three orders share the numbers, each in its place: gaps go
+  first as that NOT DONE YET line, the numbers follow the order he asked in (the agent's own
+  facts and questions after his items), and best-to-worst ranks only a question's lettered
+  options. Three failures in two days (2026-12-01..02): *"how can i
   refer to your notes if there is like 5 1's ?"*, then numbers carried across reports, then
   options numbered as items: *"how does 2 becomes 3 why are you doing it like that ?"*
 - **Never assume an unstated referent.** "My server", "the project", "the file" with more than one
@@ -172,6 +175,12 @@ recall.
   or incomplete items go at the TOP of a report, prominently — never buried at the end as an
   afterthought. If one step of many is incomplete, say NOT DONE YET plainly rather than implying
   the whole is finished. When asked "are we missing anything?", actually check.
+- **Never report success over a failure.** Failing is acceptable; hiding it is not. Owner,
+  2026-11-04: *"the failure is one thing but to report success is over failure should be
+  strictly forbidden"*. A report keeps finished, passed and failed apart, and says passed
+  only for a check that ran outside the model's own word (a real exit code, a query, a
+  measurement); an unmet requirement is named, never rounded up to done. Recurred
+  2026-12-01: *"i feel like we think many things happened and they didn't"*.
 
 ## Doing the work
 
@@ -193,13 +202,21 @@ before any rule covered it. Pass rates: `comply list`.
   documenting it from here. Reading or reusing another project's data, code or logic
   is asked first, naming what and why; the answer covers that use only. Findings
   about the machine itself (accounts, root access) still earn one line at the top.
+  Not crossings, so never asked: those machine-wide checks and `corrections` (it reads
+  every project's sessions for the owner's corrections), and the home memory and vault
+  index that "look before you ask" reads; acting on another project's entry found there
+  is reuse. The closing checklist still clears every gap but another project's leftover,
+  which gets the one line above. "Reuse before you build" searches this project only:
+  another project's code is asked for first.
 - **Finish the whole request.** Number every item the owner asked for; the final report
   marks each done or NOT DONE. "Finish" or "push" covers the whole list, so do not stop at
   a checkpoint to ask about the obvious next step.
 - **Look before you ask, or before saying it can't be done.** Check memory, the vault
   index and the ledger for existing access and earlier decisions first.
 - **A question gets an answer, not an edit.** A question or a recon request is answered
-  without changing files; for UI, show a visual and get a yes before changing code.
+  without changing files; for UI, show a visual and get a yes before changing code. This
+  wins over the context guard's handoff: that write waits for the next request that asks
+  for work.
 
 ## Git
 

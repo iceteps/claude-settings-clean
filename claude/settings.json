@@ -75,6 +75,18 @@
     "vercel@anthropic-plugin-directory": true,
     "github@anthropic-plugin-directory": true
   },
+  "skillOverrides": {
+    "rn-rtl": "user-invocable-only",
+    "rn-i18n-scaffold": "user-invocable-only",
+    "rn-i18n-retrofit": "user-invocable-only",
+    "anthropic-skills:xlsx": "off",
+    "anthropic-skills:pdf": "user-invocable-only",
+    "anthropic-skills:pptx": "user-invocable-only",
+    "anthropic-skills:google-workspace": "user-invocable-only",
+    "filemap": "user-invocable-only",
+    "anthropic-skills:docs": "user-invocable-only",
+    "anthropic-skills:docx": "user-invocable-only"
+  },
   "extraKnownMarketplaces": {
     "impeccable": {
       "source": {
@@ -88,7 +100,10 @@
       "effortLevel": "xhigh"
     },
     "claude-opus-5-5": {
-      "effortLevel": "medium"
+      "effortLevel": "high"
+    },
+    "claude-fable-5-2": {
+      "effortLevel": "xhigh"
     }
   },
   "tui": "fullscreen",

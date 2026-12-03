@@ -151,9 +151,11 @@ the 2026-12-02 rules review into a line, and the closing checklist runs it at ev
 | FAIL | hooks | a user hook neither reviewed (pin in comply.py) nor standing down (`comply audit`) |
 | FAIL | toolkit | a toolkit-table skill that is missing, off, or user-invocable-only without the row saying so |
 | FAIL | memory-index | a MEMORY.md line that is not a pointer, a dead pointer, or an unlisted memory file |
+| FAIL | parsers | the commit gate (`hooks/commit_target.py`) and the launch guard (`hooks/agent-launch-guard.py`) read shell text by different tables: a wrapper one misses lets a commit or an agent through |
 | WARN | ledger-open | a decisions.md line still queued, pending or "not run yet" after 7 days |
 | WARN | measured | CLAUDE.md or the default model/effort changed since the last comply run; corrections unreviewed for 14 days |
 | WARN | vendored | a global file another repo keeps byte-identical has changed |
+| WARN | toolkit | `skillOverrides` in `~/.claude/settings.local.json`: they bind only sessions started in ~, and the `/skills` menu saves there |
 
 FAIL classes have no known false positives; a finding that is right to keep goes in
 `local/rules-check-ok.txt` with its reason, and covers that path and everything below it.

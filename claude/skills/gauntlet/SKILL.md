@@ -18,6 +18,10 @@ the bar includes the project's tests and honest reporting.
    Verdict SHIP / SHIP_WITH_FIXES, with file-exact findings graded
    blocker / should (defined in `~/.claude/agents/lane-reviewer.md`, with what
    is not reported at all); any open finding means the batch does not ship.
+   The review prompt names the TWIN of each feature the batch touched: the
+   existing feature doing the same job elsewhere (lane-sprint §1). A behavior
+   difference from it that the change did not argue is a `should`, a `blocker`
+   when it loses or misstates data.
 3. **Apply every finding** — or justify each skip explicitly in the report.
    Blocker and should findings are never skipped.
 4. **Re-review the fixed state.** The reviewer re-verifies EVERY prior

@@ -11,11 +11,16 @@ not a feeling. FAIL classes are calibrated to zero false positives; WARN classes
                      user-invocable-only without the row saying so
   FAIL memory-index  a MEMORY.md line that is not a pointer, a pointer to a missing file,
                      or a memory file the index does not list
+  FAIL parsers       the commit gate (hooks/commit_target.py) and the launch guard
+                     (hooks/agent-launch-guard.py) read shell text by different tables, so a
+                     wrapper one of them misses lets a commit or an agent through (2026-12-03)
   WARN ledger-open   a decisions.md line still queued / pending / "not run yet" after 7 days
                      (strike the word through with the outcome once it is settled)
   WARN measured      the rules or the default model/effort changed since the last comply run,
                      or corrections went unreviewed for 14 days
   WARN vendored      a global file another repo keeps byte-identical has changed
+  WARN toolkit       skillOverrides in ~/.claude/settings.local.json, which bind only sessions
+                     started in ~ (the /skills menu saves there; 2026-12-03)
 
 Struck text (~~...~~, which may wrap lines but not cross a blank one) is history: skipped.
 Machine-specific data lives in ../local/ (never shared in the public clone):
@@ -30,6 +35,7 @@ Usage: rules-check [--root DIR] [--selftest]
 Exit 1 on any FAIL (or a selftest miss), else 0.
 """
 import argparse
+import ast
 import datetime as dt
 import fnmatch
 import hashlib
@@ -53,6 +59,11 @@ OK_FILE = SKILL / "local/rules-check-ok.txt"
 # A global file another repo keeps byte-identical: a change here needs the same change there,
 # made in that project's own session; then record the new hash in this file.
 VENDORED_FILE = SKILL / "local/vendored.json"
+GUARD = CLAUDE / "hooks/agent-launch-guard.py"
+COMMIT_TARGET = CLAUDE / "hooks/commit_target.py"
+# The tables both hooks read shell text by. The guard's WRAPPERS also hold the shell keywords that
+# commit_target.py keeps in KEYWORDS.
+SHARED_TABLES = ("WRAPPERS", "VALUE_OPTIONS", "CODE_OPTIONS", "HANDED_TEXT", "TMUX_RUNS", "TMUX_VALUES", "SHELLS")
 # Claude Code names a memory bucket after its directory, every character outside [A-Za-z0-9-] a "-".
 MEMORY_REL = Path("projects") / re.sub(r"[^A-Za-z0-9-]", "-", str(HOME)) / "memory"
 
@@ -137,8 +148,9 @@ def check_hooks() -> None:
 
 
 def skill_overrides(root: Path) -> dict:
-    """skillOverrides as a session started in ~ sees them: ~/.claude/settings.local.json is the
-    home project's local file, so its overrides apply only to sessions started in ~."""
+    """skillOverrides as a session started in ~ sees them. They live in settings.json, which every
+    session reads (2026-12-03); ~/.claude/settings.local.json is the home project's local file, so
+    an override left there applies only to sessions started in ~."""
     merged = {}
     for name in ("settings.json", "settings.local.json"):  # local wins
         path = root / name if (root / name).exists() else CLAUDE / name
@@ -174,6 +186,13 @@ def check_toolkit(claude_md: Path, root: Path) -> None:
                            f"`{skill}` is user-invocable-only, so the model cannot load it; say so in the row")
 
 
+def check_local_overrides(root: Path) -> None:
+    local = root / "settings.local.json"
+    if local.exists() and json.loads(local.read_text()).get("skillOverrides"):
+        report("WARN", "toolkit", local.name,
+               "skillOverrides here bind only sessions started in ~ (/skills saves here): move them to settings.json")
+
+
 def check_memory_index(memory: Path) -> None:
     index = memory / "MEMORY.md"
     listed_files = set()
@@ -190,6 +209,39 @@ def check_memory_index(memory: Path) -> None:
     for f in sorted(memory.glob("*.md")):
         if f.name != "MEMORY.md" and f.name not in listed_files:
             report("FAIL", "memory-index", f.name, "memory file not listed in MEMORY.md")
+
+
+def literal_tables(path: Path) -> dict:
+    """A Python file's module-level literal assignments, read without running it."""
+    found = {}
+    for node in ast.parse(path.read_text()).body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            try:
+                found[node.targets[0].id] = ast.literal_eval(node.value)
+            except ValueError:
+                pass
+    return found
+
+
+def difference(guard, target) -> str:
+    if isinstance(guard, dict) and isinstance(target, dict):
+        return "entries differ: " + ", ".join(sorted(k for k in guard.keys() | target.keys() if guard.get(k) != target.get(k)))
+    if isinstance(guard, (set, frozenset)) and isinstance(target, (set, frozenset)):
+        sides = [f"only the guard has {sorted(guard - target)}" if guard - target else "",
+                 f"only the commit gate has {sorted(target - guard)}" if target - guard else ""]
+        return "; ".join(side for side in sides if side)
+    return "missing from one file or not a literal"
+
+
+def check_parsers(guard: Path = GUARD, target: Path = COMMIT_TARGET) -> None:
+    if not (guard.exists() and target.exists()):
+        return
+    a, b = literal_tables(guard), literal_tables(target)
+    a["WRAPPERS"] = a.get("WRAPPERS", set()) - b.get("KEYWORDS", set())
+    for name in SHARED_TABLES:
+        if a.get(name) != b.get(name):
+            report("FAIL", "parsers", f"{target.name}:{name}",
+                   f"differs from {guard.name} ({difference(a.get(name), b.get(name))}): change both")
 
 
 def check_ledger(today: dt.date) -> None:
@@ -260,6 +312,9 @@ def selftest() -> int:
         (memory / "kept.md").write_text("kept\n")
         (memory / "unlisted.md").write_text("unlisted\n")
         (root / "ok.txt").write_text(f"{cite}/kept-elsewhere\tplanted suppression\n")
+        (root / "guard.py").write_text('WRAPPERS = {"sudo", "watch", "if"}\nSHELLS = {"bash"}\n')
+        (root / "target.py").write_text('WRAPPERS = {"sudo"}\nKEYWORDS = {"if"}\nSHELLS = {"bash"}\n')
+        (root / "twin.py").write_text('WRAPPERS = {"sudo", "watch"}\nKEYWORDS = {"if"}\nSHELLS = {"bash"}\n')
         stale = root / "comply.py"
         stale.write_text(re.sub(r'("agent-launch-guard\.py": ")[0-9a-f]{64}', r"\g<1>" + "0" * 64, COMPLY.read_text()))
         OK_FILE, COMPLY = root / "ok.txt", stale
@@ -269,6 +324,8 @@ def selftest() -> int:
             check_toolkit(root / "CLAUDE.md", root)
             check_memory_index(memory)
             check_hooks()
+            check_parsers(root / "guard.py", root / "target.py")  # `watch` missing: one finding
+            check_parsers(root / "guard.py", root / "twin.py")  # the same tables: quiet
         finally:
             OK_FILE, COMPLY = saved
         got = [(kind, message.replace(cite, "~BOX")) for level, kind, _, message in findings if level == "FAIL"]
@@ -280,6 +337,7 @@ def selftest() -> int:
         ("memory-index", "not a pointer: the index holds '- [Title](file.md) — hook' lines only"),
         ("memory-index", "points at missing gone.md"),
         ("memory-index", "memory file not listed in MEMORY.md"),
+        ("parsers", "differs from guard.py (only the guard has ['watch']): change both"),
     ]
     hooks = [g for g in got if g[0] == "hooks"]
     got = [g for g in got if g[0] != "hooks"]
@@ -313,7 +371,9 @@ def main() -> None:
     check_dead_paths([claude_md, *sorted(memory.glob("*.md"))], root)
     check_hooks()
     check_toolkit(claude_md, root)
+    check_local_overrides(root)
     check_memory_index(memory)
+    check_parsers()
     check_ledger(today)
     check_measured(claude_md, today)
     check_vendored()

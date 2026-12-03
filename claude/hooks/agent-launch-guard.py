@@ -20,12 +20,16 @@ import shlex
 import sys
 
 AGENTS = {"codex", "claude"}
+# How shell text runs a program. WRAPPERS (less its shell keywords), VALUE_OPTIONS, CODE_OPTIONS, HANDED_TEXT,
+# TMUX_RUNS, TMUX_VALUES and SHELLS are also ~/.claude/hooks/commit_target.py's: rules-check fails when they differ.
 WRAPPERS = {"env", "nohup", "timeout", "exec", "command", "time", "nice", "ionice", "setsid", "stdbuf", "sudo",
             "npx", "pnpx", "bunx", "agent-scope", "run", "systemd-run", "xargs", "unbuffer", "script", "watch", "flock",
-            "coproc", "busybox", "screen", "if", "then", "elif", "else", "while", "until", "do", "!"}
+            "coproc", "busybox", "screen", "builtin", "doas", "chrt", "taskset",
+            "if", "then", "elif", "else", "while", "until", "do", "!"}
 # Wrapper options that take a value, so the value is not mistaken for the program.
 VALUE_OPTIONS = {
     "sudo": {"-u", "-g", "-h", "-p", "-C", "-r", "-t", "-T", "-U", "-D", "-R", "--user", "--group", "--host", "--prompt", "--chdir"},
+    "doas": {"-u", "-C"},
     "env": {"-u", "-C", "--unset", "--chdir"},
     "exec": {"-a"},
     "timeout": {"-k", "-s", "--kill-after", "--signal"},
@@ -34,11 +38,17 @@ VALUE_OPTIONS = {
     "ionice": {"-c", "-n", "-p", "--class", "--classdata", "--pid"},
     "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"},
     "xargs": {"-I", "-L", "-P", "-a", "-d", "-E", "-n", "-s"},
-    "systemd-run": {"-u", "-p", "--unit", "--property", "--working-directory", "--description", "--slice"},
+    "chrt": {"-T", "-P", "-D", "--sched-runtime", "--sched-period", "--sched-deadline"},
+    "systemd-run": {"-u", "-p", "-E", "-M", "-H", "--unit", "--property", "--setenv", "--machine", "--host",
+                    "--working-directory", "--description", "--slice", "--uid", "--gid", "--nice", "--service-type",
+                    "--on-active", "--on-boot", "--on-startup", "--on-unit-active", "--on-unit-inactive",
+                    "--on-calendar", "--path-property", "--socket-property", "--timer-property"},
     "npx": {"-p", "--package"},
     "watch": {"-n", "--interval"},
     "screen": {"-S", "-c", "-X", "-p", "-t", "-T", "-e", "-h", "-Logfile"},
     "flock": {"-w", "-E", "--wait", "--timeout", "--conflict-exit-code"},
+    "script": {"-I", "-O", "-B", "-T", "-m", "-E", "-o", "--log-in", "--log-out", "--log-io", "--log-timing",
+               "--logging-format", "--echo", "--output-limit"},
     # agent-scope run's own options; it limits resources and does not jail.
     "run": {"--name", "--mem", "--tasks"},
 }
@@ -200,7 +210,7 @@ def program(words):
     """The word in command position, past assignments and wrappers and their options."""
     index = 0
     wrapper = None
-    locked = False
+    own = False
     while index < len(words):
         word = words[index]
         name = os.path.basename(word)
@@ -210,6 +220,10 @@ def program(words):
             index += 1
         elif REDIRECT.match(word):
             index += 2 if REDIRECT.fullmatch(word) else 1
+        elif wrapper == "script" and word == "--":
+            # script [file] -- program: what follows is the program.
+            wrapper = None
+            index += 1
         elif word.startswith("-"):
             attached = ATTACHED_SPLIT.fullmatch(word) if wrapper == "env" and len(word) > 2 and not word.endswith("S") else None
             if attached:
@@ -229,11 +243,12 @@ def program(words):
         elif wrapper == "script":
             # script's only other positional is its log file.
             index += 1
-        elif wrapper == "flock" and not locked:
-            locked = True
+        elif wrapper in ("flock", "taskset") and not own:
+            # Their own first argument: flock's lock file, taskset's mask (ff is a mask, not a program).
+            own = True
             index += 1
         elif name in WRAPPERS:
-            wrapper = name
+            wrapper, own = name, False
             index += 1
             if name == "timeout" and index < len(words) and not words[index].startswith("-"):
                 index += 1

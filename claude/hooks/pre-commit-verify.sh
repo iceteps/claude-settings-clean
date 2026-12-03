@@ -11,9 +11,10 @@
 # stay out of the way there: it allows the commit unless it finds a bar to run and
 # that bar fails (a source repo with no verify script gets a short note). A failed
 # `npm run verify` blocks; a project gate blocks with exit 2, any other exit of it is
-# only reported. When the command parser cannot run, it falls back to the literal
-# text `git commit`: the plain form is gated, `git -C dir commit` and other spellings
-# pass unread.
+# only reported. When the command parser cannot run, nothing can say which repo a
+# commit would land in, so any command naming git and then commit is blocked until
+# the parser runs again (until 2026-12-03 only the literal `git commit` was gated
+# there, and `git -C dir commit` passed unread).
 # Order of preference — the project always wins:
 #   1. scripts/hooks/pre-commit-gate.sh   (the project's own gate)
 #   2. `npm run verify`                   (if package.json defines it)
@@ -36,8 +37,14 @@ payload=$(cat)
 # first escaped quote and let a commit through unverified (2026-12-01); see
 # commit_target.py for both failures.
 if ! targets=$(printf '%s' "$payload" | python3 -I "$HOME/.claude/hooks/commit_target.py" 2>/dev/null); then
-  # The parser could not run: gate here by the old text match, never let a commit through unread.
-  case "$payload" in *'git commit'*) targets=$PWD ;; *) exit 0 ;; esac
+  # The parser could not run, so where a commit lands is unknown: block, never let one through unread.
+  case "$payload" in
+    *git*commit*)
+      echo "COMMIT BLOCKED: ~/.claude/hooks/commit_target.py could not run, so the repo this commit" >&2
+      echo "would land in is unknown. Find out why: python3 -I ~/.claude/hooks/commit_target.py --self-test" >&2
+      exit 2 ;;
+    *) exit 0 ;;
+  esac
 fi
 [ -n "$targets" ] || exit 0
 

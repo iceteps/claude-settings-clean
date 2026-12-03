@@ -29,6 +29,11 @@ no model, so a batch that skips the question runs on the commander's. Reviewers 
 - Scout the tree YOURSELF before writing lane prompts: verify every claim a plan makes
   against today's code (plans rot in days), and put the verified facts INTO the prompt —
   a lane that must rediscover architecture wastes its budget and guesses wrong.
+- Name each item's TWIN in its brief: the existing feature that does the same job
+  elsewhere (personal sites and worksites). The lane uses the twin's method and data path,
+  and its report argues any difference. Two lanes building similar features get the same
+  twin. Owner, 2026-11-23: *"personal sites doesnt behave similar to the worksites where
+  did we drift"*; 2026-11-29: *"why don't we use the same method?"*
 
 ## 2. Shared single-owner resources are pre-allocated
 
@@ -62,6 +67,8 @@ class keeps its reviewer regardless of diff size.
   refuted claims explicitly.
 - Reviewer judges ONLY the lane's own diff. Other lanes' transient type errors are noise —
   say so in the prompt or the reviewer burns tokens chasing them.
+- Give each reviewer its lane's twin (§1): a behavior difference from the twin that the
+  lane did not argue is a `should` finding, a `blocker` when it loses or misstates data.
 - Demand the reviewer's standard output (format and severities defined in
   `~/.claude/agents/lane-reviewer.md`): VERDICT `SHIP` / `SHIP_WITH_FIXES`; DEFECTS ranked
   blocker/should, each with a concrete failing input and a fix mechanical enough for the
@@ -90,13 +97,18 @@ Sequential lanes may run the full project bar instead.
 ## 5. Parent integration duties (after the workflow returns)
 
 1. Apply reviewer fixes + cross-lane fixes yourself — never respawn a lane for a two-line fix.
-2. Run the project's FULL verification bar on the whole tree (see the global `verify-deep`
+2. Twin check across the batch, before the bar: each reviewer saw one lane, so only you see
+   them all. For every feature the batch touched, compare it with its twin and with any
+   sibling lane's feature doing the same job: data path, validation, states, errors and
+   wording. Fix each difference or record it as intended in the decision ledger; the report
+   names the pairs compared.
+3. Run the project's FULL verification bar on the whole tree (see the global `verify-deep`
    skill), including the end-to-end suite with its own exit code captured.
-3. One commit: code + docs (changelog, task list, index/filemap) together.
-4. Ops the lanes can't do: production schema/deploys applied WITH PROOF (baseline query →
+4. One commit: code + docs (changelog, task list, index/filemap) together.
+5. Ops the lanes can't do: production schema/deploys applied WITH PROOF (baseline query →
    apply → verify → idempotent second pass) BEFORE shipping code that depends on them.
-5. If a result looks empty, read the run's journal before diagnosing — never assume.
-6. Track progress in the project's task list and the chat. A live artifact task board was
+6. If a result looks empty, read the run's journal before diagnosing — never assume.
+7. Track progress in the project's task list and the chat. A live artifact task board was
    tried 2026-08-19 and retired by the owner the same day — do not rebuild one unless asked.
 
 ## 6. Meta-audit the reviewers periodically (owner asked for this 2026-08-19)
