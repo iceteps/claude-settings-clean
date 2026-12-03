@@ -54,22 +54,22 @@
     "vercel@anthropic-plugin-directory": [
       {
         "scope": "user",
-        "installPath": "~/.claude/plugins/cache/anthropic-plugin-directory/vercel/0.57.3-cd52717804e5",
-        "version": "0.57.3-cd52717804e5",
+        "installPath": "~/.claude/plugins/cache/anthropic-plugin-directory/vercel/0.57.3-e7876914cc08",
+        "version": "0.57.3-e7876914cc08",
         "installedAt": "2026-11-04T00:55:02.260Z",
-        "lastUpdated": "2026-12-02T17:35:47.427Z",
-        "gitCommitSha": "cd52717804e50083ab9060d63ae1cb09312f6d9d",
+        "lastUpdated": "2026-12-03T13:45:10.612Z",
+        "gitCommitSha": "e7876914cc0828f2e2111090b6c2f9bcb1132b4b",
         "directoryRepositoryKey": "github.com/vercel/vercel-plugin#"
       }
     ],
     "github@anthropic-plugin-directory": [
       {
         "scope": "user",
-        "installPath": "~/.claude/plugins/cache/anthropic-plugin-directory/github/57af10745cd7-0e62e4cb",
-        "version": "57af10745cd7-0e62e4cb",
+        "installPath": "~/.claude/plugins/cache/anthropic-plugin-directory/github/e599fbcef8b3-0e62e4cb",
+        "version": "e599fbcef8b3-0e62e4cb",
         "installedAt": "2026-11-04T00:56:34.453Z",
-        "lastUpdated": "2026-12-02T20:58:20.269Z",
-        "gitCommitSha": "57af10745cd7ce3a89ca2299cd25f64658fde6e1",
+        "lastUpdated": "2026-12-03T13:45:11.011Z",
+        "gitCommitSha": "e599fbcef8b361848e833ec5e3f5de10f450dac7",
         "directoryRepositoryKey": "github.com/anthropics/claude-plugins-official#external_plugins/github"
       }
     ]

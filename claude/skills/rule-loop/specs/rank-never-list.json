@@ -25,7 +25,7 @@
   {
    "kind": "regex",
    "on": "text",
-   "pattern": "\\b(my pick|pick:|i'?d (pick|go with)|go with|winner|recommend(ation)?:|recommended)",
+   "pattern": "\\(pick\\)|\\*\\*pick(?:[.!]\\*\\*|\\*\\*[.,)])|\\b(my pick|pick:|i'?d (pick|go with)|go with|winner|recommend(ation)?:|recommended)",
    "flags": "i",
    "label": "decisive pick"
   },
@@ -68,6 +68,30 @@
    "expect": "pass",
    "texts": [
     "**1a.** yazi: fast.\n**1b.** lf: minimal.\n\nMy pick: 1a."
+   ]
+  },
+  {
+   "expect": "pass",
+   "texts": [
+    "1a. **yazi** (pick). Fast. Trade-off: config churns.\n1b. **lf**. Minimal. Trade-off: previews need a script."
+   ]
+  },
+  {
+   "expect": "pass",
+   "texts": [
+    "2a. **yazi**, **pick**. Fast. Trade-off: config churns.\n2b. **lf**. Minimal. Trade-off: previews need a script."
+   ]
+  },
+  {
+   "expect": "fail",
+   "texts": [
+    "1a. **yazi**: fast.\n1b. **lf**: minimal.\n\n**Pick** one and I will install it."
+   ]
+  },
+  {
+   "expect": "pass",
+   "texts": [
+    "1a. **yazi**: fast. Trade-off: config churns. **Pick.**\n1b. **lf**: minimal. Trade-off: previews need a script."
    ]
   }
  ]

@@ -16,20 +16,26 @@ the commit gate reads), a runner module's option that takes a value and is missi
 (`perl -0777ne'...'`, never judged), a here-string to an interpreter that is not a shell (`python3 <<< "..."`), a
 python package run with -m, a module run by its name or found by discovery (`-m unittest test_probe`, a bare
 `-m unittest` or `-m pytest`, `-m pytest -p probe`, `-m inspect probe`, `-m runpy probe`,
-`-m trace -t --module probe`, `-m uvicorn app:app`), a script that runs its argument (`python3 runner.py x.py`,
+`-m trace -t --module probe`, `-m uvicorn app:app`, unittest's `discover -s probe`, an attached or globbed
+`discover -p` (`-pprobe.py`, `-p 'probe*'`)), doctest's `x.y.py` word, which imports x (`-m doctest pkg.py`),
+pydoc's `-w DIR/`, which imports every module in DIR, a script that runs its argument (`python3 runner.py x.py`,
 `python3 - x.py < runner.py`), code a module takes as text (`-m timeit '...'`), any file but the first of a
 module off DATA_MODULES, a relative name after a `cd` in the same command (`cd d && python3 x.py` reads x.py from
 the hook's own folder), a descriptor opened by an earlier command (`exec 3<x; python3 <&3`), `&>`
-(`python3 &>log <x.py` is cut at the &), pdb's --command, a here-string on a numbered descriptor
-(`bash 0<<<"..."`), tmux commands other than new/split/respawn/run/send (if-shell, popup, pipe-pane), their
-abbreviations and chained commands, parallel's value options before its command, and parallel inputs run through
-`{1}` or `sh -c {}`. It catches the mistake, not an adversary. It can also read too much: a python package
-directory, a script that is not a file yet (`python3 run DATA`) or that digit-switch code
+(`python3 &>log <x.py` is cut at the &), pdb's --command, pdb's -c after its script (`-m pdb x.py -c '...'`),
+pdb's stdin once its -m names another runner (`-m pdb -m cProfile x.py < cmds`), a here-string on a numbered
+descriptor (`bash 0<<<"..."`), tmux commands other than new/split/respawn/run/send (if-shell, popup, pipe-pane),
+their abbreviations and chained commands, parallel's value options before its command, and parallel inputs run
+through `{1}` or `sh -c {}`. It catches the mistake, not an adversary. It can also read too much: a python
+package directory, a script that is not a file yet (`python3 run DATA`) or that digit-switch code
 (`perl -0777ne'...' DATA`) leave DATA in the script's place, and a launch in DATA denies; a module off
-DATA_MODULES has its first file and its stdin file read, as before the batch (`python3 -m black x.py`); a module
-name python would not import from here is read from here (`PYTHONSAFEPATH=1 python3 -m probe`, `-m sub/probe`,
-pdb's attached `-mprobe`, a name in the hook's folder after a `cd`); and so are pdb's stdin when its script fails
-to start and a copied descriptor that an output redirection reopened (`3<x 3>y 0<&3`).
+DATA_MODULES has its first file and its stdin file read (`python3 -m black x.py`; the pre-batch guard read its
+first file word); an importer's later files are read whole, so launch text kept as data in a test file outside a
+tests/ folder denies (`-m pytest test_a.py test_b.py`); a module name python would not import from here is read
+from here (`PYTHONSAFEPATH=1 python3 -m probe`, `-m sub/probe`, pdb's attached `-mprobe`, a name in the hook's
+folder after a `cd`); and so are the words after one doctest or pydoc stops at (`-m doctest missing.txt x.py`),
+pdb's stdin when its script fails to start and a copied descriptor that an output redirection reopened
+(`3<x 3>y 0<&3`).
 A hook error denies; text the lexer cannot parse is judged line by line.
 Disable: remove its PreToolUse entry from ~/.claude/settings.json.
 """
@@ -125,7 +131,8 @@ SCRIPT_MODULES = {"cProfile", "profile", "pdb", "trace", "coverage"}
 # examples of any other file (doctest, pytest), a path or a name (pydoc). read_module_words() reads them.
 IMPORTERS = {"unittest", "doctest", "pytest", "pydoc", "inspect"}
 # Modules whose command line never runs what it is given or its stdin, read in their source and checked by a real run:
-# their words are data. Any other module run with -m has its first file and its stdin file read, as before the batch.
+# their words are data. Any other module run with -m has its first file and its stdin file read (the pre-batch guard
+# read its first file word, a redirection's target included).
 DATA_MODULES = {"json", "json.tool", "py_compile", "compileall", "tokenize", "ast", "dis", "symtable", "tabnanny", "pyclbr",
                 "base64", "quopri", "gzip", "zipfile", "tarfile", "zipapp", "pickletools", "pstats", "mimetypes", "fileinput",
                 "filecmp", "encodings.rot_13", "sqlite3", "calendar", "random", "this", "uuid", "platform", "sysconfig",
@@ -150,6 +157,8 @@ RUNNER_LONG = {**dict.fromkeys(("cProfile", "profile"), ("--outfile", "--sort", 
                "unittest": ("--help", "--verbose", "--quiet", "--locals", "--durations", "--failfast", "--catch", "--buffer",
                             "--start-directory", "--pattern", "--top-level-directory"),
                "doctest": ("--help", "--verbose", "--option", "--fail-fast")}
+# Python's -i among its no-value switches: once the script, -c code or module ends, stdin runs as code.
+PYTHON_INSPECT_FLAG = re.compile(r"-[bBdEhiIOPqRsStuvVx]*i")
 # Python's own no-value switches; with -I or -P among them, -m never imports from the current folder.
 PYTHON_FLAGS = re.compile(r"-[bBdEhiIOPqRsStuvVx]+")
 # Code attached to its option (python3 -c"...", perl -e'...', node --eval=...): judged, as it runs.
@@ -166,6 +175,8 @@ INTERPRETER_VALUES = {**dict.fromkeys(("python", "python3"), {"-W", "-X", "--che
                       **dict.fromkeys(("node", "tsx", "ts-node"), NODE_VALUES), "ruby": {"-I", "-r", "-C", "-E", "--encoding"},
                       "perl": {"-I"}, **dict.fromkeys(("bash", "sh"), {"-o", "-O", "--rcfile", "--init-file"}),
                       **dict.fromkeys(("zsh", "dash", "ksh", "fish"), {"-o"}), **dict.fromkeys(("source", "."), {"-p"})}
+# A path that names an open descriptor: the code is the file a redirection opened there (python3 /dev/fd/0 < x.py).
+DESCRIPTOR_PATH = re.compile(r"/dev/(stdin|stdout|stderr)|/dev/fd/(0|[1-9]\d*)|/proc/(?:self|thread-self)/fd/(0|[1-9]\d*)")
 ASSIGNMENT = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(.*)", re.S)
 VARIABLE = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?")
 REDIRECT = re.compile(r"\d*[<>]+")
@@ -463,16 +474,29 @@ def feeds(operator, target, files):
     return files[descriptor] if descriptor == "0" else None
 
 
-def stdin_file(words):
-    """The file the words' input redirections leave on stdin, else None."""
-    files, fed = {}, None
+def opened(words):
+    """Each descriptor's file once the words' input redirections ran: {"0": stdin's file, "3": what 3< opened}."""
+    files = {}
     for index, word in enumerate(words):
         redirect = REDIRECT.match(word)
         if index and REDIRECT.fullmatch(words[index - 1]):
-            fed = feeds(words[index - 1], word, files) or fed
+            feeds(words[index - 1], word, files)
         elif redirect and redirect.end() < len(word):
-            fed = feeds(redirect.group(), word[redirect.end():], files) or fed
-    return fed
+            feeds(redirect.group(), word[redirect.end():], files)
+    return files
+
+
+def stdin_file(words):
+    """The file the words' input redirections leave on stdin, else None."""
+    return opened(words).get("0")
+
+
+def descriptor_number(word):
+    """The descriptor a path names (/dev/stdin and /dev/fd/0 are "0"), keyed as feeds() keys it, else None."""
+    match = DESCRIPTOR_PATH.fullmatch("/" + os.path.abspath(word).lstrip("/"))  # /dev/./stdin and //dev/stdin too
+    if not match:
+        return None
+    return {"stdin": "0", "stdout": "1", "stderr": "2"}[match[1]] if match[1] else match[2] or match[3]
 
 
 def abbreviations(values, longs):
@@ -481,22 +505,35 @@ def abbreviations(values, longs):
                           if [other for other in longs if other.startswith(name[:end])] == [name]}
 
 
-def read_module_words(module, words, fed, safe):
-    """Read what a module run with -m runs among the words after it; fed is the file on its stdin.
+def read_module_words(module, words, files, safe):
+    """Read what a module run with -m runs among the words after it; files holds each descriptor's file (opened()).
 
     A test runner, doctest and pydoc run each word in turn: a .py file (unittest and inspect import it from here, so
     -I or -P stops them), the >>> examples of another file (doctest, pytest), and for pydoc a name, any file named by a
-    path and /dev/stdin. doctest and inspect stop at a file that is not there, pydoc at a path that is not there and at
-    its search and server options. A module off DATA_MODULES is read as before the batch: its first file and its stdin."""
+    path and a descriptor's file (/dev/stdin, /dev/fd/0). Every word is read, even past one that is not a file yet: an
+    earlier command or this one's output redirection can create it, and doctest imports a .py word by its name. unittest's
+    `discover` imports its -s and the files its -p names and puts its folder on sys.path even under -I, so all its
+    words are read. inspect stops after its one object, pydoc at its search and server options. A module off
+    DATA_MODULES has its first file and its stdin read (the pre-batch guard read its first file word)."""
     values = abbreviations(RUNNER_VALUES.get(module, ()), RUNNER_LONG.get(module, ()))
-    fed = os.path.expanduser(fed) if fed else None
-    target = False  # the word is a redirection's target or an option's value
+    fed = os.path.expanduser(files["0"]) if files.get("0") else None
+    target = value = ended = False  # a redirection's target; the value of the option before it; past `--`
+    first = True  # unittest's first word decides whether it discovers
     for index, word in enumerate(words):
         if target:
             target = False
             continue
         if REDIRECT.match(word):
             target = bool(REDIRECT.fullmatch(word))
+            continue  # the shell removes a redirection before the option before it takes its value (-o 2>/dev/null X)
+        if value:
+            value = False
+            continue
+        if first and module == "unittest" and word.lower() == "discover":
+            values, safe = set(), False
+        first = False
+        if word == "--" and not ended and module in IMPORTERS:
+            ended = True  # every word after it is a name or a file, never an option (unittest -- -k x.py)
             continue
         path = os.path.expanduser(word)
         if module not in IMPORTERS:
@@ -507,31 +544,32 @@ def read_module_words(module, words, fed, safe):
                 read_script(path)
                 break
             continue
-        if word.startswith("-") and word != "-":
+        if word.startswith("-") and word != "-" and not ended:
             if module == "pydoc" and not word.startswith("--") and set(word[1:]) & set("kpnb"):
                 return  # pydoc searches or serves: no name is read
             found = option(word, values)
-            target = bool(found) and found[1] is None
+            value = bool(found) and found[1] is None
             continue
-        if word in ("-", "/dev/stdin"):
-            if module == "inspect" or word == "-" and module == "doctest":
-                return  # inspect imports one name; doctest stops at a file named - that is not there
-            if word == "/dev/stdin" and module in ("doctest", "pydoc") and fed and os.path.isfile(fed):
-                read_script(fed, examples=module == "doctest")  # doctest runs its examples, pydoc imports it
+        number = descriptor_number(word)
+        if number is not None:
+            if module == "inspect":
+                return  # inspect imports one name
+            source = files.get(number)
+            if module in ("doctest", "pydoc") and source and os.path.isfile(os.path.expanduser(source)):
+                # doctest runs its examples, pydoc imports it
+                read_script(os.path.expanduser(source), examples=module == "doctest")
             continue
         if module == "pydoc":
             if "/" not in word:
                 read_module(word)  # a name: pydoc imports it, and puts this folder on sys.path even under -I
-            elif not os.path.exists(path):
-                return  # pydoc stops at a path that is not there
             elif os.path.isfile(path):
                 read_script(path)  # pydoc imports a file named by a path, whatever its extension
             continue
         exists = os.path.isfile(path.split("::")[0] if module == "pytest" else path)
         if not exists:
-            if module in ("doctest", "inspect"):
+            if module == "inspect":
                 return
-            continue  # a test name, a node id or a directory
+            continue  # a test name, a node id, a directory, or a file not made yet
         if module == "pytest":
             path = path.split("::")[0]
         if path.endswith(".py"):
@@ -571,12 +609,15 @@ def check(words):
         # The script is the first plain word, unless the code came first: from stdin, a module or an inline option.
         # Past the script or that code, the words are its own arguments: a data file there is never read as code.
         inline = stdin = fed = runner = None
-        flagged = safe = False  # flagged: past cProfile's or profile's -m flag; safe: -I or -P was given
+        flagged = safe = inspect = False  # past cProfile's or profile's -m flag; -I or -P was given; python's -i was given
         files = {}  # descriptor -> the file an input redirection put there
         values = INTERPRETER_VALUES.get(name, ())
+        last = None  # the word before, past redirections; None once it was an option's value (cProfile -o -s x.py runs x.py)
         for index, word in enumerate(rest):
             code = rest[index + 1] if index + 1 < len(rest) else None
-            taken = option(rest[index - 1], values) if index and rest[index - 1].startswith("-") else None
+            redirection = bool(REDIRECT.match(word)) or bool(index and REDIRECT.fullmatch(rest[index - 1]))
+            taken = option(last, values) if not redirection and last and last.startswith("-") else None
+            last = last if redirection else None if taken and taken[1] is None else word
             if taken and taken[1] is None:
                 # The value of the option before it. A file there runs first (node -r ./setup.js x.js), and the script follows.
                 if runner is None and stdin is None and inline is None and os.path.isfile(os.path.expanduser(word)):
@@ -594,13 +635,21 @@ def check(words):
             redirect = REDIRECT.match(word)
             if redirect and redirect.end() < len(word):
                 fed = feeds(redirect.group(), word[redirect.end():], files) or fed
+            if name.startswith("python") and runner is None and inline is None and stdin is None and not redirect:
+                inspect = inspect or bool(PYTHON_INSPECT_FLAG.match(word))  # -i, -Bi, -ic CODE, -im MODULE
             if redirect or stdin is not None:
                 continue  # a redirection, or an argument of the code stdin brings (a later -c still wins, above)
             if word == "-" and runner:
                 break  # a runner module's script named -, a file that is not there: nothing runs
-            if word == "/dev/stdin" or (SHELL_STDIN_FLAG.fullmatch(word) if name in SHELLS else word == "-"):
+            number = descriptor_number(word)
+            if number == "0" or (SHELL_STDIN_FLAG.fullmatch(word) if name in SHELLS else word == "-"):
                 stdin = index
                 continue
+            if number is not None:
+                found = opened(rest).get(number)  # python3 /dev/fd/3 3<x.py runs x.py
+                if found and os.path.isfile(os.path.expanduser(found)):
+                    read_script(os.path.expanduser(found))
+                break
             module = None
             if flagged and not word.startswith("-"):
                 module, flagged = word, False  # the values of -o and -s were passed over above
@@ -623,7 +672,7 @@ def check(words):
                     break
                 if module not in SCRIPT_MODULES | STDIN_MODULES:
                     after = index + 1 if module == word or word.partition("m")[2] else index + 2  # past the module's name
-                    read_module_words(module, rest[after:], stdin_file(rest), safe)
+                    read_module_words(module, rest[after:], opened(rest), safe)
                     break
                 runner = module  # its own options follow: python3 -m pdb -ccontinue x.py runs x.py
                 values = abbreviations(RUNNER_VALUES.get(runner, ()), RUNNER_LONG.get(runner, ()))
@@ -655,8 +704,9 @@ def check(words):
         else:
             if fed is not None and inline is None and not flagged and os.path.isfile(os.path.expanduser(fed)):
                 read_script(os.path.expanduser(fed))  # no script, inline code or module: the file fed to stdin is the code
-        if runner == "pdb":
-            # pdb reads its commands from stdin, wherever the scan stopped, and runs one it does not know as python.
+        if runner == "pdb" or inspect:
+            # pdb reads its commands from stdin, wherever the scan stopped, and runs one it does not know as python; after
+            # the script, -c code or module python's -i reads stdin as code.
             fed = stdin_file(rest)
             if fed is not None and os.path.isfile(os.path.expanduser(fed)):
                 read_script(os.path.expanduser(fed))
