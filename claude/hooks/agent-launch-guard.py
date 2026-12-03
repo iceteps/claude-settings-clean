@@ -20,31 +20,36 @@ import shlex
 import sys
 
 AGENTS = {"codex", "claude"}
-# How shell text runs a program. WRAPPERS (less its shell keywords), VALUE_OPTIONS, CODE_OPTIONS, HANDED_TEXT,
-# TMUX_RUNS, TMUX_VALUES and SHELLS are also ~/.claude/hooks/commit_target.py's: rules-check fails when they differ.
+# How shell text runs a program. WRAPPERS (less its shell keywords), VALUE_OPTIONS, CODE_OPTIONS, OWN_ARGUMENT,
+# PACKAGE_TOOLS, PACKAGE_RUNS, HANDED_TEXT, TMUX_GLOBAL, TMUX_VALUES, SHELLS, STDIN_SHELL and OPENER_REDIRECT are also
+# ~/.claude/hooks/commit_target.py's: rules-check fails when they differ or the two read its corpus differently.
 WRAPPERS = {"env", "nohup", "timeout", "exec", "command", "time", "nice", "ionice", "setsid", "stdbuf", "sudo",
             "npx", "pnpx", "bunx", "agent-scope", "run", "systemd-run", "xargs", "unbuffer", "script", "watch", "flock",
             "coproc", "busybox", "screen", "builtin", "doas", "chrt", "taskset",
             "if", "then", "elif", "else", "while", "until", "do", "!"}
 # Wrapper options that take a value, so the value is not mistaken for the program.
 VALUE_OPTIONS = {
-    "sudo": {"-u", "-g", "-h", "-p", "-C", "-r", "-t", "-T", "-U", "-D", "-R", "--user", "--group", "--host", "--prompt", "--chdir"},
+    "sudo": {"-u", "-g", "-h", "-p", "-C", "-r", "-t", "-T", "-U", "-D", "-R", "--user", "--group", "--host", "--prompt", "--chdir",
+             "--chroot", "--close-from", "--command-timeout", "--other-user", "--role", "--type"},
     "doas": {"-u", "-C"},
-    "env": {"-u", "-C", "--unset", "--chdir"},
+    "env": {"-u", "-C", "-a", "--unset", "--chdir", "--argv0", "--env0-from"},
     "exec": {"-a"},
     "timeout": {"-k", "-s", "--kill-after", "--signal"},
     "time": {"-o", "-f", "--output", "--format"},
     "nice": {"-n", "--adjustment"},
     "ionice": {"-c", "-n", "-p", "--class", "--classdata", "--pid"},
     "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"},
-    "xargs": {"-I", "-L", "-P", "-a", "-d", "-E", "-n", "-s"},
+    # Not --eof, --replace or --max-lines: their value is optional, so it must be attached with "=".
+    "xargs": {"-I", "-L", "-P", "-a", "-d", "-E", "-n", "-s", "--arg-file", "--delimiter", "--max-args", "--max-procs",
+              "--max-chars", "--process-slot-var"},
     "chrt": {"-T", "-P", "-D", "--sched-runtime", "--sched-period", "--sched-deadline"},
     "systemd-run": {"-u", "-p", "-E", "-M", "-H", "--unit", "--property", "--setenv", "--machine", "--host",
                     "--working-directory", "--description", "--slice", "--uid", "--gid", "--nice", "--service-type",
                     "--on-active", "--on-boot", "--on-startup", "--on-unit-active", "--on-unit-inactive",
-                    "--on-calendar", "--path-property", "--socket-property", "--timer-property"},
+                    "--on-calendar", "--path-property", "--socket-property", "--timer-property", "-C", "--capsule",
+                    "--expand-environment", "--root-directory", "--output", "--json", "--job-mode", "--background"},
     "npx": {"-p", "--package"},
-    "watch": {"-n", "--interval"},
+    "watch": {"-n", "-q", "-s", "--interval", "--equexit", "--shotsdir"},
     "screen": {"-S", "-c", "-X", "-p", "-t", "-T", "-e", "-h", "-Logfile"},
     "flock": {"-w", "-E", "--wait", "--timeout", "--conflict-exit-code"},
     "script": {"-I", "-O", "-B", "-T", "-m", "-E", "-o", "--log-in", "--log-out", "--log-io", "--log-timing",
@@ -55,20 +60,47 @@ VALUE_OPTIONS = {
 # Wrapper options whose value is itself shell text.
 CODE_OPTIONS = {"env": {"-S", "--split-string"}, "script": {"-c", "--command"}, "flock": {"-c", "--command"},
                 "npx": {"-c", "--call"}}
-ATTACHED_SPLIT = re.compile(r"(?:-[i0v]*S|--split-string=)(.+)", re.S)
+# Wrappers whose first plain word is their own: flock's lock file, taskset's mask (ff is a mask, not a
+# program), script's log file, timeout's duration (.5 and inf too).
+OWN_ARGUMENT = {"flock", "taskset", "script", "timeout"}
 PACKAGE_RUNNERS = {"npx", "pnpx", "bunx"}
+# `pnpm exec X`, `yarn dlx X`, `bun x X` run X as npx would.
 PACKAGE_TOOLS = {"npm", "pnpm", "yarn", "bun"}
+PACKAGE_RUNS = {"exec", "dlx", "x"}
 PACKAGE_NAMES = {"claude-code": "claude"}
 # Programs that run text they are handed, where a bare name is too often a mere argument.
 HANDED_TEXT = {"tmux", "parallel", "trap", "find"}
-TMUX_RUNS = {"new", "new-session", "neww", "new-window", "splitw", "split-window", "respawn-window", "respawn-pane", "send", "send-keys", "run", "run-shell"}
-TMUX_VALUES = {"-s", "-n", "-c", "-t", "-x", "-y", "-e", "-F", "-l", "-f", "-L", "-S"}
+# tmux's own options before its command; -c's value is shell text tmux runs.
+TMUX_GLOBAL = {"-c", "-f", "-L", "-S", "-T"}
+# The tmux commands that run shell text, each with the options that take a value (tmux(1) 3.8): a flag in
+# one is a value in another (split-window -f, new-window -S, send-keys -l), so each has its own.
+TMUX_VALUES = {
+    "new": {"-c", "-e", "-f", "-F", "-n", "-s", "-t", "-x", "-y"},
+    "new-session": {"-c", "-e", "-f", "-F", "-n", "-s", "-t", "-x", "-y"},
+    "neww": {"-c", "-e", "-F", "-n", "-t"},
+    "new-window": {"-c", "-e", "-F", "-n", "-t"},
+    "splitw": {"-B", "-c", "-e", "-F", "-l", "-m", "-p", "-R", "-s", "-S", "-t", "-T"},
+    "split-window": {"-B", "-c", "-e", "-F", "-l", "-m", "-p", "-R", "-s", "-S", "-t", "-T"},
+    "respawnw": {"-c", "-e", "-t"},
+    "respawn-window": {"-c", "-e", "-t"},
+    "respawnp": {"-c", "-e", "-t"},
+    "respawn-pane": {"-c", "-e", "-t"},
+    "run": {"-c", "-d", "-t"},
+    "run-shell": {"-c", "-d", "-t"},
+    "send": {"-c", "-N", "-t"},
+    "send-keys": {"-c", "-N", "-t"},
+}
 INFO = {"--version", "-v", "-V", "--help", "-h", "help", "mcp", "login", "logout", "doctor", "completion", "completions"}
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish"}
 INTERPRETERS = SHELLS | {"node", "bun", "deno", "tsx", "ts-node", "python", "python3", "perl", "ruby", "source", "."}
 SHELL_CODE_FLAG = re.compile(r"-[A-Za-z]*c[A-Za-z]*")
 INLINE_CODE_FLAG = re.compile(r"-[A-Za-z]*[cep][A-Za-z]*|--eval|--print")
 CLAUDE_PRINT_FLAG = re.compile(r"-[A-Za-z]*p[A-Za-z]*")
+# Code that comes from elsewhere than a script file: a shell's stdin, python's module past its no-value flags.
+SHELL_STDIN_FLAG = re.compile(r"-[A-Za-z]*s[A-Za-z]*")
+PYTHON_MODULE_FLAG = re.compile(r"-[bBdEhiIOPqRsSuvVx]*m\S*")
+# A word that names a script even when it cannot be read from here.
+SCRIPT_NAME = re.compile(r"[/$]|\.(?:py|[cm]?js|[cm]?ts|sh|bash|zsh|pl|rb)$")
 ASSIGNMENT = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(.*)", re.S)
 VARIABLE = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?")
 REDIRECT = re.compile(r"\d*[<>]+")
@@ -76,7 +108,9 @@ REDIRECT = re.compile(r"\d*[<>]+")
 STARTS = re.compile(r"""(?:spawn\w*|exec(?:[lv]p?e?|Sync|File|FileSync)?|fork|run|Popen|call|check_output|check_call|system)\s*\(\s*\[?\s*f?['"`](?:\S*/)?(?:codex|claude)\b|^\s*(?:[~./]\S*/)?codex\s+(?:exec|app-server|review)\b|^\s*(?:[~./]\S*/)?claude\s+(?:-p|--print)\b""", re.M)
 SEPARATORS = {"{", "}"}
 HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*\\?(['\"]?)([\w.-]+)\1([^\n]*)\n(.*?)^\s*\2[ \t]*$", re.S | re.M)
+# A heredoc opener whose command is a shell reading its script from stdin: the body is code.
 STDIN_SHELL = re.compile(r"""(?:^|[;&|(\s"'])(?:\S*/)?(?:bash|sh|zsh|dash|ksh|fish)(?:\s+-\w*s\b.*|(?:\s+-(?![A-Za-z]*c)\S*)*)\s*$""")
+# A redirection in that opener line, dropped first: `bash 2>/dev/null <<EOF` is read by bash, `cat > x/sh <<EOF` is not.
 OPENER_REDIRECT = re.compile(r"\d*[<>]+&?\s*\S+")
 STDIN_INTERPRETER = re.compile(r"""(?:^|[;&|(\s"'])(?:\S*/)?(?:python3?(?:\.\d+)?|node|bun|deno(?:\s+run)?|perl|ruby)(?:\s+-\S+)*(?:\s+-(?:\s.*)?)?\s*$""")
 FALLBACK = re.compile(r"(?:^|[;&|(]\s*)(?:\S*/)?codex\s+(?!--version|--help|-h\b|-v\b|help\b|mcp\b|login\b|logout\b)|(?:^|[;&|(]\s*)(?:\S*/)?claude\s[^\n]*(?:\s-p\b|--print\b)", re.M)
@@ -167,6 +201,8 @@ def flatten(command):
             continue
         elif not quote and char == "\n":
             char = ";"
+        elif not quote and char == "&" and index and command[index - 1] in "<>":
+            char = "_"  # 2>&1: a descriptor copied, not a command sent to the background
         out.append(char)
         index += 1
     return "".join(out), lifted
@@ -195,15 +231,75 @@ def segments(command):
         yield current
 
 
-def takes(table, wrapper, word):
-    """Whether this option, alone or last in a cluster such as -qc, is listed for the wrapper."""
-    options = table.get(wrapper, ())
-    if word in options or word.startswith("--"):
-        return word in options
+def option(word, values, code=()):
+    """(the option, its attached value or None) when `word` takes a value by `values` or `code`, else None.
+
+    getopt's rule: in a cluster such as -qc or -qcTEXT the first letter that takes a value takes the rest
+    of the word, or the next word when nothing follows it; --name=value carries its own."""
+    if word.startswith("--"):
+        flag, equals, attached = word.partition("=")
+        return (flag, attached if equals else None) if flag in values or flag in code else None
     for position, letter in enumerate(word[1:], 1):
-        if f"-{letter}" in options:
-            return position == len(word) - 1
-    return False
+        if f"-{letter}" in values or f"-{letter}" in code:
+            return f"-{letter}", word[position + 1:] or None
+    return None
+
+
+def handed_texts(name, args):
+    """The shell text a HANDED_TEXT program runs, as (text, the directory it starts in or None). Only these
+    words count, so the program's other arguments stay mentions."""
+    if name == "trap":
+        args = args[1:] if args[:1] == ["--"] else args
+        return [(args[0], None)] if args else []
+    if name == "parallel":
+        end = args.index(":::") if ":::" in args else len(args)
+        template = [word for word in args[:end] if not word.startswith("-") and not word.isdigit()]
+        if template in ([], ["{}"]):
+            # No command of its own: each input is a command.
+            return [(word, None) for word in args[end + 1:] if not word.startswith(":::")]
+        return [(" ".join(args[:end]), None)]
+    if name == "find":
+        texts, current = [], None
+        for word in args:
+            if word in ("-exec", "-execdir", "-ok", "-okdir"):
+                # Each starts its own text: the guard reads `\;` as a placeholder, so an open one ends here too.
+                texts += [(shlex.join(current), None)] if current else []
+                current = []
+            elif current is None:
+                continue
+            elif word == ";" or (word == "+" and current[-1:] == ["{}"]):
+                texts.append((shlex.join(current), None))
+                current = None
+            else:
+                current.append(word)
+        return texts + ([(shlex.join(current), None)] if current else [])
+    # tmux: its own -c runs shell text; a command in TMUX_VALUES runs the rest, send-keys each word.
+    texts, command, words, start, k = [], None, [], None, 0
+    while k < len(args):
+        word = args[k]
+        if words:
+            words.append(word)  # tmux reads no option after the command's first argument
+        elif word.startswith("-") and len(word) > 1:
+            found = option(word, TMUX_VALUES.get(command, ()) if command else TMUX_GLOBAL)
+            if found:
+                value = found[1]
+                if value is None and k + 1 < len(args):
+                    k += 1
+                    value = args[k]
+                if found[0] == "-c" and command is None:
+                    texts.append((value or "", None))
+                elif found[0] == "-c" and command not in ("send", "send-keys"):
+                    start = value
+        elif command is None:
+            command = word
+        else:
+            words.append(word)
+        k += 1
+    if command not in TMUX_VALUES or not words:
+        return texts
+    if command in ("send", "send-keys"):
+        return texts + [(word, None) for word in words]
+    return texts + [(" ".join(words), start)]
 
 
 def program(words):
@@ -225,33 +321,26 @@ def program(words):
             wrapper = None
             index += 1
         elif word.startswith("-"):
-            attached = ATTACHED_SPLIT.fullmatch(word) if wrapper == "env" and len(word) > 2 and not word.endswith("S") else None
-            if attached:
-                judge(attached[1])
+            found = option(word, VALUE_OPTIONS.get(wrapper, ()), CODE_OPTIONS.get(wrapper, ()))
+            if found and found[0] in CODE_OPTIONS.get(wrapper, ()):
+                after = index + (1 if found[1] is not None else 2)
+                code = found[1] if found[1] is not None else words[index + 1] if index + 1 < len(words) else ""
+                rest = words[after:] if wrapper == "env" else []  # env -S's words come before its other operands
+                judge(" ".join([code, shlex.join(rest)]))
                 return None, []
-            if word.startswith("--") and "=" in word and word.split("=", 1)[0] in CODE_OPTIONS.get(wrapper, ()):
-                judge(word.split("=", 1)[1])
-                return None, []
-            if takes(CODE_OPTIONS, wrapper, word):
-                if index + 1 < len(words):
-                    judge(words[index + 1])
-                return None, []
-            index += 2 if takes(VALUE_OPTIONS, wrapper, word) else 1
+            index += 2 if found and found[1] is None else 1
         elif wrapper == "watch" and " " in word:
             judge(word)
             return None, []
         elif wrapper == "script":
             # script's only other positional is its log file.
             index += 1
-        elif wrapper in ("flock", "taskset") and not own:
-            # Their own first argument: flock's lock file, taskset's mask (ff is a mask, not a program).
+        elif wrapper in OWN_ARGUMENT and not own:
             own = True
             index += 1
         elif name in WRAPPERS:
             wrapper, own = name, False
             index += 1
-            if name == "timeout" and index < len(words) and not words[index].startswith("-"):
-                index += 1
         elif index > 0 and re.fullmatch(r"[0-9.]+[smhd]?", word):
             index += 1
         else:
@@ -268,27 +357,8 @@ def starts_agent(text):
 
 def handed(name, rest):
     """Judge only the words each program runs, so its other arguments stay mentions."""
-    if name == "trap":
-        if rest:
-            judge(rest[0])
-    elif name == "parallel":
-        judge(" ".join(rest[:rest.index(":::")] if ":::" in rest else rest))
-    elif name == "find":
-        for index, word in enumerate(rest):
-            if word in ("-exec", "-execdir", "-ok", "-okdir"):
-                check(rest[index + 1:])
-    else:
-        words, index = [], 0
-        while index < len(rest):
-            if rest[index].startswith("-"):
-                index += 2 if takes({"tmux": TMUX_VALUES}, "tmux", rest[index]) else 1
-            else:
-                words.append(rest[index])
-                index += 1
-        if not words or words[0] not in TMUX_RUNS:
-            return
-        for word in words[1:] if words[0] in ("send", "send-keys") else [" ".join(words[1:])]:
-            judge(word)
+    for text, _ in handed_texts(name, rest):
+        judge(text)
 
 
 def check(words):
@@ -297,7 +367,7 @@ def check(words):
         judge(" ".join(rest))
     elif name in HANDED_TEXT:
         handed(name, rest)
-    elif name in PACKAGE_TOOLS and rest and rest[0] in ("exec", "dlx", "x"):
+    elif name in PACKAGE_TOOLS and rest and rest[0] in PACKAGE_RUNS:
         check(["npx", *rest[1:]])
     elif name == "codex":
         if not rest or rest[0] not in INFO:
@@ -308,6 +378,9 @@ def check(words):
         if any(word == "--print" or CLAUDE_PRINT_FLAG.fullmatch(word) or word.startswith("--output-format") for word in rest):
             deny(MESSAGE.format(agent="Claude headless"))
     elif name in INTERPRETERS:
+        # The script is the first plain word, unless the code came first: from stdin, a module or an inline option.
+        # Past the script or that code, the words are its own arguments: a data file there is never read as code.
+        inline = None
         for index, word in enumerate(rest):
             code = rest[index + 1] if index + 1 < len(rest) else None
             if name in SHELLS and word.startswith("<<<"):
@@ -316,8 +389,17 @@ def check(words):
             if name in SHELLS and code is not None and SHELL_CODE_FLAG.fullmatch(word):
                 judge(code)
                 break
-            if code is not None and INLINE_CODE_FLAG.fullmatch(word) and starts_agent(f" {code} "):
-                deny(MESSAGE.format(agent="an agent from inline code"))
+            if (SHELL_STDIN_FLAG.fullmatch(word) if name in SHELLS else word == "-") or (
+                    name.startswith("python") and PYTHON_MODULE_FLAG.fullmatch(word)):
+                break
+            if code is not None and INLINE_CODE_FLAG.fullmatch(word):
+                if starts_agent(f" {code} "):
+                    deny(MESSAGE.format(agent="an agent from inline code"))
+                if inline is None and not code.startswith("-"):
+                    inline = index + 1
+            # The word a code flag took is still read when it is a file, so a loose match (-Xdev) never hides a script.
+            if inline is not None and index != inline and not word.startswith("-"):
+                break
             if not word.startswith("-") and os.path.isfile(word):
                 # The owner's own tools sandbox what they start, and test files only use fakes.
                 real = os.path.realpath(word)
@@ -332,11 +414,16 @@ def check(words):
                 if starts_agent(script):
                     deny(MESSAGE.format(agent=f"an agent from {word}"))
                 break
+            if not word.startswith("-") and SCRIPT_NAME.search(word) and not os.path.isdir(word):
+                # The script, unreadable from here (a variable, another directory, a stream).
+                break
 
 
-def expand(word, variables):
+def expand(word, variables, split):
     match = VARIABLE.fullmatch(word)
-    return variables[match[1]].split() if match and match[1] in variables else [word]
+    if not match or match[1] not in variables:
+        return [word]
+    return variables[match[1]].split() if split else [variables[match[1]]]
 
 
 def judge(command):
@@ -358,7 +445,9 @@ def judge(command):
             match = ASSIGNMENT.fullmatch(word)
             if match:
                 variables[match[1]] = match[2]
-        check([part for word in words for part in expand(word, variables)])
+        # Quotes decide whether bash splits a variable ($C exec, bash -c "$x"), and the lexer dropped them.
+        for split in (True, False):
+            check([part for word in words for part in expand(word, variables, split)])
 
 
 def main():

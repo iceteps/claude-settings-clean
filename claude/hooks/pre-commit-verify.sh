@@ -36,16 +36,23 @@ payload=$(cat)
 # A parser decides, never a text match: matching the raw JSON stopped at the
 # first escaped quote and let a commit through unverified (2026-12-01); see
 # commit_target.py for both failures.
-if ! targets=$(printf '%s' "$payload" | python3 -I "$HOME/.claude/hooks/commit_target.py" 2>/dev/null); then
-  # The parser could not run, so where a commit lands is unknown: block, never let one through unread.
+err=$(mktemp 2>/dev/null) || err=""
+if ! targets=$(printf '%s' "$payload" | python3 -I "$HOME/.claude/hooks/commit_target.py" 2>"${err:-/dev/null}"); then
+  # The parser could not run or failed on this command, so where a commit lands is unknown: block,
+  # never let one through unread. Its own last error line says which (a crash on one command
+  # passes --self-test, so the self-test alone pointed nowhere: R1 review, 2026-12-03).
+  reason=$([ -n "$err" ] && tail -n 1 "$err")
+  [ -n "$err" ] && rm -f "$err"
   case "$payload" in
     *git*commit*)
-      echo "COMMIT BLOCKED: ~/.claude/hooks/commit_target.py could not run, so the repo this commit" >&2
-      echo "would land in is unknown. Find out why: python3 -I ~/.claude/hooks/commit_target.py --self-test" >&2
+      echo "COMMIT BLOCKED: ~/.claude/hooks/commit_target.py could not run or failed on this command, so" >&2
+      echo "the repo this commit would land in is unknown. Parser: ${reason:-no message}" >&2
+      echo "Its own check: python3 -I ~/.claude/hooks/commit_target.py --self-test" >&2
       exit 2 ;;
     *) exit 0 ;;
   esac
 fi
+[ -n "$err" ] && rm -f "$err"
 [ -n "$targets" ] || exit 0
 
 project=$(cd "${CLAUDE_PROJECT_DIR:-/nonexistent}" 2>/dev/null && pwd -P) || project=""

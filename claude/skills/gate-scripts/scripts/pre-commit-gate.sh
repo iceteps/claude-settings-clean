@@ -19,10 +19,22 @@ payload="$(cat)"
 # by bootstrap.sh, byte-identical to ~/.claude/hooks/commit_target.py) parses the
 # command: a text match ran the whole chain on every command that only MENTIONED
 # git commit, and let one through behind a quote (MYAPP, 2026-12-01).
-if ! targets="$(printf '%s' "$payload" | python3 -I "$(dirname "$0")/commit_target.py" 2>/dev/null)"; then
-  # The parser could not run (missing, broken): gate by the old text match.
-  case "$payload" in *'git commit'*) targets="${CLAUDE_PROJECT_DIR:-.}" ;; *) exit 0 ;; esac
+err="$(mktemp 2>/dev/null)" || err=""
+if ! targets="$(printf '%s' "$payload" | python3 -I "$(dirname "$0")/commit_target.py" 2>"${err:-/dev/null}")"; then
+  # The parser could not run or failed on this command, so where a commit lands is unknown: block, never
+  # let one through unread (the old text-match fallback passed `git -C /x commit`, 2026-12-03).
+  reason="$([ -n "$err" ] && tail -n 1 "$err")"
+  [ -n "$err" ] && rm -f "$err"
+  case "$payload" in
+    *git*commit*)
+      echo "COMMIT BLOCKED: commit_target.py could not run or failed on this command, so the repo" >&2
+      echo "this commit would land in is unknown. Parser: ${reason:-no message}" >&2
+      echo "Its own check: python3 -I $(dirname "$0")/commit_target.py --self-test" >&2
+      exit 2 ;;
+    *) exit 0 ;;
+  esac
 fi
+[ -n "$err" ] && rm -f "$err"
 project="$(cd "${CLAUDE_PROJECT_DIR:-.}" 2>/dev/null && git rev-parse --show-toplevel 2>/dev/null)" || exit 0
 ours=0
 while IFS= read -r dir; do

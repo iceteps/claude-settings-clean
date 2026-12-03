@@ -20,8 +20,20 @@ to a program to run (`trap`, `find -exec`, `parallel`, `tmux`) are followed, by
 the guard's own tables: rules-check fails when the two files' tables differ. A
 directory known only when the command runs stays the one it runs from. Text it
 cannot read (an unbalanced quote, a heredoc that never closes) falls back to a
-line match over the WHOLE text, naming every `cd` / `-C` directory too: it may
-gate too much, never too little.
+line match over the WHOLE text, naming every `cd` / `-C` / `-D` / `--chdir` directory
+too: it may gate too much, never too little.
+
+Limits, each a directory known only when the text runs, so the commit is gated where
+the text starts: keys typed into a tmux pane (send-keys) or a screen window run in
+that pane's directory; a trap runs in the directory current when it fires (`trap ...
+EXIT; cd /o` commits in /o); `find -execdir` runs in each match's directory;
+systemd-run without --scope, -d or --working-directory runs in HOME (user) or /
+(system); `sudo cd X` runs an external cd, read here as a real one. Two more gate too
+much, never too little: a directory that does not exist when the hook runs (a cd that
+will fail, a `%h` specifier, a repo the command itself creates) is gated where the text
+starts, and a heredoc whose opener ends in a shell name is read as code, so a commit in
+`ssh host bash <<EOF` or `echo sh <<EOF` runs the local bar. The fallback matches text:
+`gi''t commit` slips past it, and a path such as git/commitlint gates.
 
 Copies of this file stay byte-identical: ~/.claude/hooks/commit_target.py (the
 global commit hook) and scripts/hooks/commit_target.py in a repo whose own gate
@@ -35,31 +47,36 @@ import sys
 
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 VARIABLE = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))")
-# How shell text runs a program. WRAPPERS through SHELLS are agent-launch-guard.py's own tables
-# (its WRAPPERS also hold the KEYWORDS below): rules-check fails when the two files differ.
+# How shell text runs a program. WRAPPERS through OPENER_REDIRECT are agent-launch-guard.py's own tables
+# (its WRAPPERS also hold the KEYWORDS below): rules-check fails when the two files differ or the
+# two read its corpus differently.
 # Commands that run the next word as the command.
 WRAPPERS = {"env", "nohup", "timeout", "exec", "command", "time", "nice", "ionice", "setsid", "stdbuf", "sudo",
             "npx", "pnpx", "bunx", "agent-scope", "run", "systemd-run", "xargs", "unbuffer", "script", "watch", "flock",
             "coproc", "busybox", "screen", "builtin", "doas", "chrt", "taskset"}
 # Wrapper options that take a value, so the value is not mistaken for the program.
 VALUE_OPTIONS = {
-    "sudo": {"-u", "-g", "-h", "-p", "-C", "-r", "-t", "-T", "-U", "-D", "-R", "--user", "--group", "--host", "--prompt", "--chdir"},
+    "sudo": {"-u", "-g", "-h", "-p", "-C", "-r", "-t", "-T", "-U", "-D", "-R", "--user", "--group", "--host", "--prompt", "--chdir",
+             "--chroot", "--close-from", "--command-timeout", "--other-user", "--role", "--type"},
     "doas": {"-u", "-C"},
-    "env": {"-u", "-C", "--unset", "--chdir"},
+    "env": {"-u", "-C", "-a", "--unset", "--chdir", "--argv0", "--env0-from"},
     "exec": {"-a"},
     "timeout": {"-k", "-s", "--kill-after", "--signal"},
     "time": {"-o", "-f", "--output", "--format"},
     "nice": {"-n", "--adjustment"},
     "ionice": {"-c", "-n", "-p", "--class", "--classdata", "--pid"},
     "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"},
-    "xargs": {"-I", "-L", "-P", "-a", "-d", "-E", "-n", "-s"},
+    # Not --eof, --replace or --max-lines: their value is optional, so it must be attached with "=".
+    "xargs": {"-I", "-L", "-P", "-a", "-d", "-E", "-n", "-s", "--arg-file", "--delimiter", "--max-args", "--max-procs",
+              "--max-chars", "--process-slot-var"},
     "chrt": {"-T", "-P", "-D", "--sched-runtime", "--sched-period", "--sched-deadline"},
     "systemd-run": {"-u", "-p", "-E", "-M", "-H", "--unit", "--property", "--setenv", "--machine", "--host",
                     "--working-directory", "--description", "--slice", "--uid", "--gid", "--nice", "--service-type",
                     "--on-active", "--on-boot", "--on-startup", "--on-unit-active", "--on-unit-inactive",
-                    "--on-calendar", "--path-property", "--socket-property", "--timer-property"},
+                    "--on-calendar", "--path-property", "--socket-property", "--timer-property", "-C", "--capsule",
+                    "--expand-environment", "--root-directory", "--output", "--json", "--job-mode", "--background"},
     "npx": {"-p", "--package"},
-    "watch": {"-n", "--interval"},
+    "watch": {"-n", "-q", "-s", "--interval", "--equexit", "--shotsdir"},
     "screen": {"-S", "-c", "-X", "-p", "-t", "-T", "-e", "-h", "-Logfile"},
     "flock": {"-w", "-E", "--wait", "--timeout", "--conflict-exit-code"},
     "script": {"-I", "-O", "-B", "-T", "-m", "-E", "-o", "--log-in", "--log-out", "--log-io", "--log-timing",
@@ -70,16 +87,41 @@ VALUE_OPTIONS = {
 # Wrapper options whose value is itself shell text.
 CODE_OPTIONS = {"env": {"-S", "--split-string"}, "script": {"-c", "--command"}, "flock": {"-c", "--command"},
                 "npx": {"-c", "--call"}}
+# Wrappers whose first plain word is their own: flock's lock file, taskset's mask (ff is a mask, not a
+# program), script's log file, timeout's duration (.5 and inf too).
+OWN_ARGUMENT = {"flock", "taskset", "script", "timeout"}
+# `pnpm exec X`, `yarn dlx X`, `bun x X` run X as npx would.
+PACKAGE_TOOLS = {"npm", "pnpm", "yarn", "bun"}
+PACKAGE_RUNS = {"exec", "dlx", "x"}
 # Programs that run text they are handed, where a bare name is too often a mere argument.
 HANDED_TEXT = {"tmux", "parallel", "trap", "find"}
-TMUX_RUNS = {"new", "new-session", "neww", "new-window", "splitw", "split-window", "respawn-window", "respawn-pane", "send", "send-keys", "run", "run-shell"}
-TMUX_VALUES = {"-s", "-n", "-c", "-t", "-x", "-y", "-e", "-F", "-l", "-f", "-L", "-S"}
+# tmux's own options before its command; -c's value is shell text tmux runs.
+TMUX_GLOBAL = {"-c", "-f", "-L", "-S", "-T"}
+# The tmux commands that run shell text, each with the options that take a value (tmux(1) 3.8): a flag in
+# one is a value in another (split-window -f, new-window -S, send-keys -l), so each has its own.
+TMUX_VALUES = {
+    "new": {"-c", "-e", "-f", "-F", "-n", "-s", "-t", "-x", "-y"},
+    "new-session": {"-c", "-e", "-f", "-F", "-n", "-s", "-t", "-x", "-y"},
+    "neww": {"-c", "-e", "-F", "-n", "-t"},
+    "new-window": {"-c", "-e", "-F", "-n", "-t"},
+    "splitw": {"-B", "-c", "-e", "-F", "-l", "-m", "-p", "-R", "-s", "-S", "-t", "-T"},
+    "split-window": {"-B", "-c", "-e", "-F", "-l", "-m", "-p", "-R", "-s", "-S", "-t", "-T"},
+    "respawnw": {"-c", "-e", "-t"},
+    "respawn-window": {"-c", "-e", "-t"},
+    "respawnp": {"-c", "-e", "-t"},
+    "respawn-pane": {"-c", "-e", "-t"},
+    "run": {"-c", "-d", "-t"},
+    "run-shell": {"-c", "-d", "-t"},
+    "send": {"-c", "-N", "-t"},
+    "send-keys": {"-c", "-N", "-t"},
+}
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish"}
-ATTACHED_SPLIT = re.compile(r"(?:-[i0v]*S|--split-string=)(.+)", re.S)
+# A heredoc opener whose command is a shell reading its script from stdin: the body is code.
+STDIN_SHELL = re.compile(r"""(?:^|[;&|(\s"'])(?:\S*/)?(?:bash|sh|zsh|dash|ksh|fish)(?:\s+-\w*s\b.*|(?:\s+-(?![A-Za-z]*c)\S*)*)\s*$""")
+# A redirection in that opener line, dropped first: `bash 2>/dev/null <<EOF` is read by bash, `cat > x/sh <<EOF` is not.
+OPENER_REDIRECT = re.compile(r"\d*[<>]+&?\s*\S+")
 # Wrapper options that set the directory the program runs in.
 CHDIR_OPTIONS = {"env": {"-C", "--chdir"}, "sudo": {"-D", "--chdir"}, "systemd-run": {"--working-directory"}}
-# Wrappers whose first plain word is their own: flock's lock file, taskset's mask, script's log file.
-OWN_ARGUMENT = {"flock", "taskset", "script"}
 # Shell words that put a command after them: `if x; then git commit; fi` commits.
 KEYWORDS = {"if", "then", "else", "elif", "do", "while", "until", "!", "{"}
 DECLARERS = {"export", "declare", "local", "readonly", "typeset"}
@@ -89,12 +131,12 @@ COMMITS = {"commit", "commit-tree"}
 SUBST = "${__commit_target_%d__}"
 SUBST_MARK = re.compile(r"\$\{__commit_target_(\d+)__\}")
 HEREDOC = re.compile(r"<<-?[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?([^\s;&|<>()'\"`]+))")
-# A heredoc opener whose command is a shell reading its script from stdin: the body is code.
-STDIN_SHELL = re.compile(r"(?:^|[;&|(])\s*(?:\S*/)?(?:bash|sh|zsh|dash|ksh|fish)(?:\s+-(?![A-Za-z]*c)\S*)*\s*$")
 ANSI_QUOTE_END = re.compile(r"(?:[^'\\]|\\.)*'", re.S)
 FALLBACK_GIT = re.compile(r"(?:^|[\s(`])(?:\S*/)?git\b")
-FALLBACK_DIRS = re.compile(r"(?:\b(?:cd|pushd)|\s-C)\s+(\"[^\"\n]*\"|'[^'\n]*'|[^\s;&|)]+)")
+FALLBACK_DIRS = re.compile(r"(?:\b(?:cd|pushd)\s+|\s-[CD]\s*|\s--(?:chdir|working-directory)(?:=|\s+))(\"[^\"\n]*\"|'[^'\n]*'|[^\s;&|)]+)")
 MAX_DEPTH = 3
+DESCRIPTOR = re.compile(r"\d+(?=[<>])")
+FD_MARK = "__commit_target_fd__"
 
 
 def closing(text, start):
@@ -140,6 +182,10 @@ def flatten(text):
             continue
         elif quote == '"':
             quote = None if char == '"' else quote
+        elif char.isdigit() and (index == 0 or text[index - 1] in " \t\n;&|(") and DESCRIPTOR.match(text, index):
+            out.append(FD_MARK)  # 2>/dev/null: the descriptor of the redirection that follows
+            index = DESCRIPTOR.match(text, index).end()
+            continue
         elif pair == "$'":
             found = ANSI_QUOTE_END.match(text, index + 2)
             out.append("_")
@@ -166,8 +212,11 @@ def flatten(text):
             if match:
                 delimiter = next(group for group in match.groups() if group is not None).replace("\\", "")
                 opener = "".join(out)
-                opener = opener[opener.rfind("\n") + 1:]
-                pending.append((delimiter, match.group(0).startswith("<<-"), bool(STDIN_SHELL.search(opener))))
+                end = text.find("\n", match.end())
+                # The shell that reads the body opens the line (`bash <<EOF`) or follows it (`cat <<EOF | bash`).
+                around = (opener[opener.rfind("\n") + 1:], text[match.end():size if end < 0 else end])
+                shell = any(STDIN_SHELL.search(OPENER_REDIRECT.sub("", part.replace(FD_MARK, ""))) for part in around)
+                pending.append((delimiter, match.group(0).startswith("<<-"), shell))
                 out.append(match.group(0))
                 index = match.end()
                 continue
@@ -235,15 +284,75 @@ def resolve(base, path, variables):
     return os.path.normpath(os.path.join(base, expanded))
 
 
-def takes(table, wrapper, word):
-    """Whether this option, alone or last in a cluster such as -qc, is listed for the wrapper."""
-    options = table.get(wrapper, ())
-    if word in options or word.startswith("--"):
-        return word in options
+def option(word, values, code=()):
+    """(the option, its attached value or None) when `word` takes a value by `values` or `code`, else None.
+
+    getopt's rule: in a cluster such as -qc or -qcTEXT the first letter that takes a value takes the rest
+    of the word, or the next word when nothing follows it; --name=value carries its own."""
+    if word.startswith("--"):
+        flag, equals, attached = word.partition("=")
+        return (flag, attached if equals else None) if flag in values or flag in code else None
     for position, letter in enumerate(word[1:], 1):
-        if f"-{letter}" in options:
-            return position == len(word) - 1
-    return False
+        if f"-{letter}" in values or f"-{letter}" in code:
+            return f"-{letter}", word[position + 1:] or None
+    return None
+
+
+def handed_texts(name, args):
+    """The shell text a HANDED_TEXT program runs, as (text, the directory it starts in or None). Only these
+    words count, so the program's other arguments stay mentions."""
+    if name == "trap":
+        args = args[1:] if args[:1] == ["--"] else args
+        return [(args[0], None)] if args else []
+    if name == "parallel":
+        end = args.index(":::") if ":::" in args else len(args)
+        template = [word for word in args[:end] if not word.startswith("-") and not word.isdigit()]
+        if template in ([], ["{}"]):
+            # No command of its own: each input is a command.
+            return [(word, None) for word in args[end + 1:] if not word.startswith(":::")]
+        return [(" ".join(args[:end]), None)]
+    if name == "find":
+        texts, current = [], None
+        for word in args:
+            if word in ("-exec", "-execdir", "-ok", "-okdir"):
+                # Each starts its own text: the guard reads `\;` as a placeholder, so an open one ends here too.
+                texts += [(shlex.join(current), None)] if current else []
+                current = []
+            elif current is None:
+                continue
+            elif word == ";" or (word == "+" and current[-1:] == ["{}"]):
+                texts.append((shlex.join(current), None))
+                current = None
+            else:
+                current.append(word)
+        return texts + ([(shlex.join(current), None)] if current else [])
+    # tmux: its own -c runs shell text; a command in TMUX_VALUES runs the rest, send-keys each word.
+    texts, command, words, start, k = [], None, [], None, 0
+    while k < len(args):
+        word = args[k]
+        if words:
+            words.append(word)  # tmux reads no option after the command's first argument
+        elif word.startswith("-") and len(word) > 1:
+            found = option(word, TMUX_VALUES.get(command, ()) if command else TMUX_GLOBAL)
+            if found:
+                value = found[1]
+                if value is None and k + 1 < len(args):
+                    k += 1
+                    value = args[k]
+                if found[0] == "-c" and command is None:
+                    texts.append((value or "", None))
+                elif found[0] == "-c" and command not in ("send", "send-keys"):
+                    start = value
+        elif command is None:
+            command = word
+        else:
+            words.append(word)
+        k += 1
+    if command not in TMUX_VALUES or not words:
+        return texts
+    if command in ("send", "send-keys"):
+        return texts + [(word, None) for word in words]
+    return texts + [(" ".join(words), start)]
 
 
 def unwrap(command, i, directory, variables):
@@ -260,34 +369,25 @@ def unwrap(command, i, directory, variables):
             wrapper = None  # script [file] -- program
         elif set(word) <= set("<>&") and ("<" in word or ">" in word):
             i += 1  # a redirection and its target
-        elif word.isdigit() and command[i + 1:i + 2] and command[i + 1].startswith(("<", ">")):
-            pass  # the descriptor of the redirection that follows
+        elif word == FD_MARK:
+            pass  # the descriptor of the redirection that follows (flatten() marked it)
         elif word.startswith("-"):
-            option, _, value = word.partition("=")
-            split = ATTACHED_SPLIT.fullmatch(word) if wrapper == "env" and len(word) > 2 and not word.endswith("S") else None
-            if split:
-                return i, directory, split[1]
-            if option.startswith("--") and value and option in CODE_OPTIONS.get(wrapper, ()):
-                return i, directory, value
-            if takes(CODE_OPTIONS, wrapper, word):
-                return i, directory, command[i + 1] if i + 1 < len(command) else ""
             # The option that takes a value: --name[=value], or the first such letter of a cluster (-iC DIR, -C/e).
-            if option.startswith("--"):
-                flag, attached = option, value
-            else:
-                k = next((k for k, c in enumerate(word[1:], 1) if f"-{c}" in VALUE_OPTIONS.get(wrapper, ())), 0)
-                flag, attached = (f"-{word[k]}", word[k + 1:]) if k else (word, "")
-            if attached:
-                value = attached
-            elif flag in VALUE_OPTIONS.get(wrapper, ()) and i + 1 < len(command):
+            code = CODE_OPTIONS.get(wrapper, ())
+            found = option(word, VALUE_OPTIONS.get(wrapper, ()), code)
+            flag, value = found or (word, None)
+            if found and value is None and i + 1 < len(command):
                 value, i = command[i + 1], i + 1
-            else:
-                value = ""
+            if flag in code:
+                rest = command[i + 1:] if wrapper == "env" else []  # env -S's words come before its other operands
+                return i, directory, " ".join([value or "", shlex.join(rest)])
             prop = value if wrapper == "systemd-run" and flag in ("-p", "--property") else ""
             if value and (flag in CHDIR_OPTIONS.get(wrapper, ()) or prop.startswith("WorkingDirectory=")):
                 directory = resolve(directory, value.removeprefix("WorkingDirectory="), variables)
-        elif ASSIGNMENT.match(word):
-            pass
+        elif ASSIGNMENT.match(word) or word in KEYWORDS:
+            pass  # `time { git commit; }`, `coproc { ...; }`
+        elif wrapper == "coproc" and command[i + 1:i + 2] == ["{"]:
+            pass  # `coproc NAME { ...; }`: the name its braces run under
         elif wrapper in OWN_ARGUMENT and not own:
             own = True
         elif wrapper == "script" or (word[:1].isdigit() and i > start):
@@ -314,7 +414,8 @@ def commits(text, cwd, depth=0):
     for command, separator in simple_commands(words):
         for word in command:
             for number in SUBST_MARK.findall(word):
-                if depth < MAX_DEPTH:
+                # A mark from an outer reading (eval "$(...)" re-read here) was followed there already.
+                if depth < MAX_DEPTH and int(number) < len(lifted):
                     found += commits(lifted[int(number)], here, depth + 1)
         i, assignments, directory = 0, {}, here
         while i < len(command) and ASSIGNMENT.match(command[i]):
@@ -331,7 +432,10 @@ def commits(text, cwd, depth=0):
                 found += commits(code, directory, depth + 1)
         elif i < len(command):
             name, args = os.path.basename(command[i]), command[i + 1:]
-            if name in ("cd", "pushd"):
+            program = expand(command[i], variables)
+            if program != command[i] and VARIABLE.fullmatch(command[i]) and depth < MAX_DEPTH:
+                found += commits(" ".join([program, shlex.join(args)]), directory, depth + 1)  # `$cmd args`: its words run
+            elif name in ("cd", "pushd"):
                 target = next((arg for arg in args if not arg.startswith("-") or arg == "-"), "~")
                 if name == "pushd":
                     pushed.append(here)
@@ -346,12 +450,14 @@ def commits(text, cwd, depth=0):
             elif name in SHELLS and depth < MAX_DEPTH:
                 for j, arg in enumerate(args[:-1]):
                     if arg == "<<<" or (arg.startswith("-") and not arg.startswith("--") and "c" in arg):
-                        found += commits(args[j + 1], directory, depth + 1)
+                        found += commits(expand(args[j + 1], variables), directory, depth + 1)
                         break
             elif name == "eval" and depth < MAX_DEPTH:
-                found += commits(" ".join(args), directory, depth + 1)
+                found += commits(" ".join(expand(arg, variables) for arg in args), directory, depth + 1)
+            elif name in PACKAGE_TOOLS and args[:1] and args[0] in PACKAGE_RUNS and depth < MAX_DEPTH:
+                found += commits(shlex.join(["npx", *args[1:]]), directory, depth + 1)
             elif name in HANDED_TEXT and depth < MAX_DEPTH:
-                found += handed(name, args, directory, depth)
+                found += handed(name, args, directory, depth, variables)
             elif name == "git":
                 found += git_commit(args, directory, variables)
         for char in separator:
@@ -381,27 +487,11 @@ def git_commit(args, here, variables):
     return []
 
 
-def handed(name, args, here, depth):
-    """Commits in the text a program runs later. Only the words each program runs count, so its other
-    arguments stay mentions (handed() in agent-launch-guard.py); that text runs from `here`."""
-    if name == "trap":
-        texts = args[:1]
-    elif name == "parallel":
-        texts = [" ".join(args[:args.index(":::")] if ":::" in args else args)]
-    elif name == "find":
-        texts = [shlex.join(args[k + 1:]) for k, arg in enumerate(args) if arg in ("-exec", "-execdir", "-ok", "-okdir")]
-    else:  # tmux
-        words, k = [], 0
-        while k < len(args):
-            if args[k].startswith("-"):
-                k += 2 if takes({"tmux": TMUX_VALUES}, "tmux", args[k]) else 1
-            else:
-                words.append(args[k])
-                k += 1
-        if not words or words[0] not in TMUX_RUNS:
-            return []
-        texts = words[1:] if words[0] in ("send", "send-keys") else [" ".join(words[1:])]
-    return [directory for text in texts for directory in commits(text, here, depth + 1)]
+def handed(name, args, here, depth, variables):
+    """Commits in the text a program runs later (handed_texts); it runs from `here`, or from the
+    directory tmux is told to start it in."""
+    return [directory for text, start in handed_texts(name, args)
+            for directory in commits(text, resolve(here, start, variables) if start and "#{" not in start else here, depth + 1)]
 
 
 def fallback(text, cwd):
@@ -414,7 +504,7 @@ def fallback(text, cwd):
     return []
 
 
-def targets(raw):
+def targets(raw, live=False):
     try:
         payload = json.loads(raw)
         command = (payload.get("tool_input") or {}).get("command", "")
@@ -425,6 +515,8 @@ def targets(raw):
         return []
     unique = []
     for directory in commits(command, cwd):
+        if live and not os.path.isdir(directory):
+            directory = cwd  # a gate skips a directory it cannot enter, so the commit would pass unread
         if directory not in unique:
             unique.append(directory)
     return unique
@@ -538,6 +630,46 @@ SELF_TEST = [
     ("tmux send-keys 'git commit -m x' Enter", ["/repo"]),
     ("tmux new -d 'git commit -m x'", ["/repo"]),
     ("tmux display-message 'git commit done'", []),
+    # Review 2026-12-03 (R1): option clusters and attached values, the crash, `env -`.
+    ("env - HOME=/h PATH=/p git commit -m x", ["/repo"]),
+    ('timeout 5 "" ; git commit -m x', ["/repo"]),
+    ("env -iC /e git commit -m x", ["/e"]),
+    ("env -C/e git commit -m x", ["/e"]),
+    ("sudo -nD /s git commit -m x", ["/s"]),
+    ("systemd-run --user -qp WorkingDirectory=/w git commit -m x", ["/w"]),
+    ('sudo -D /s git commit -m "unbalanced', ["/repo", "/s"]),
+    # The launch guard's reading, followed here too (rules-check runs the corpus through both).
+    ("timeout .5 git commit -m x", ["/repo"]),
+    ("timeout -k 5 inf git commit -m x", ["/repo"]),
+    ("time { git commit -m x; }", ["/repo"]),
+    ("coproc { git commit -m x; }", ["/repo"]),
+    ("pnpm exec git commit -m x", ["/repo"]),
+    ("npm exec -c 'git commit -m x'", ["/repo"]),
+    ("bun x git commit -m x", ["/repo"]),
+    ("bash -s -- arg <<'EOF'\ngit commit -m x\nEOF", ["/repo"]),
+    ("sudo bash <<'EOF'\ngit commit -m x\nEOF", ["/repo"]),
+    ("script -q -c'git commit -m x' /dev/null", ["/repo"]),
+    ("watch -s /tmp/shots git commit -m x", ["/repo"]),
+    ("env -a name git commit -m x", ["/repo"]),
+    ("systemd-run --user --scope --job-mode replace git commit -m x", ["/repo"]),
+    ("xargs --delimiter '\\n' git commit -m x", ["/repo"]),
+    ("sudo --chroot / git commit -m x", ["/repo"]),
+    ("tmux new -d -c /w 'git commit -m x'", ["/w"]),
+    ("tmux -c 'git commit -m x'", ["/repo"]),
+    ("tmux send-keys -t s -l 'git commit -m x'", ["/repo"]),
+    ("tmux split-window -p 50 'git commit -m x'", ["/repo"]),
+    ("tmux split-window -f 'git commit -m x'", ["/repo"]),
+    ("trap -- 'git commit -m x' EXIT", ["/repo"]),
+    ("parallel ::: 'git commit -m x'", ["/repo"]),
+    ("parallel -j 2 {} ::: 'git commit -m x'", ["/repo"]),
+    ("find . -name x -exec git commit -m y {} \\; -print", ["/repo"]),
+    # A substitution an outer reading lifted, read again by eval or a shell: no crash.
+    ('eval "$(ssh-agent -s)"', []),
+    ('sh -c "$(printf hi)"; git commit -m x', ["/repo"]),
+    ("A=1 timeout 5 > /tmp/o sh -c 'git commit -m x' | cat", ["/repo"]),
+    ("x='git commit -m x'; eval \"$x\"", ["/repo"]),
+    ("x='git commit -m x'; $x", ["/repo"]),
+    ("x='git commit -m x'; bash -c \"$x\"", ["/repo"]),
 ]
 
 
@@ -551,14 +683,18 @@ def self_test():
     if targets("not json; git commit -m x") != [os.getcwd()]:
         failures += 1
         print("FAIL a payload that is not JSON is read as the command itself")
-    print(f"commit_target self-test: {len(SELF_TEST) + 1 - failures} passed, {failures} failed")
+    missing = json.dumps({"tool_input": {"command": "cd /nonexistent/x && git commit -m x"}, "cwd": os.getcwd()})
+    if targets(missing, live=True) != [os.getcwd()]:
+        failures += 1
+        print("FAIL a directory that does not exist is gated where the text starts")
+    print(f"commit_target self-test: {len(SELF_TEST) + 2 - failures} passed, {failures} failed")
     return 1 if failures else 0
 
 
 def main():
     if sys.argv[1:] == ["--self-test"]:
         sys.exit(self_test())
-    found = targets(sys.stdin.read())
+    found = targets(sys.stdin.read(), live=True)
     if found:
         print("\n".join(found))
 

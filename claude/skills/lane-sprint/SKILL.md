@@ -29,10 +29,10 @@ no model, so a batch that skips the question runs on the commander's. Reviewers 
 - Scout the tree YOURSELF before writing lane prompts: verify every claim a plan makes
   against today's code (plans rot in days), and put the verified facts INTO the prompt —
   a lane that must rediscover architecture wastes its budget and guesses wrong.
-- Name each item's TWIN in its brief: the existing feature that does the same job
-  elsewhere (personal sites and worksites). The lane uses the twin's method and data path,
+- Name each item's TWIN in its brief: the existing feature in this project that does the
+  same job (in the reference project: personal sites and worksites), or "none". The lane uses the twin's method and data path,
   and its report argues any difference. Two lanes building similar features get the same
-  twin. Owner, 2026-11-23: *"personal sites doesnt behave similar to the worksites where
+  twin. Owner, 2026-11-23: *"personal sites doesnt behave similiar to the worksites where
   did we drift"*; 2026-11-29: *"why don't we use the same method?"*
 
 ## 2. Shared single-owner resources are pre-allocated

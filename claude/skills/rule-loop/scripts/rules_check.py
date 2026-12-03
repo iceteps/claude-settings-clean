@@ -12,8 +12,10 @@ not a feeling. FAIL classes are calibrated to zero false positives; WARN classes
   FAIL memory-index  a MEMORY.md line that is not a pointer, a pointer to a missing file,
                      or a memory file the index does not list
   FAIL parsers       the commit gate (hooks/commit_target.py) and the launch guard
-                     (hooks/agent-launch-guard.py) read shell text by different tables, so a
-                     wrapper one of them misses lets a commit or an agent through (2026-12-03)
+                     (hooks/agent-launch-guard.py) read shell text by different tables, or
+                     read a shape of PARITY differently, so a form one of them misses lets a
+                     commit or an agent through (2026-12-03); a table or file missing, or a
+                     hook that does not parse, is a FAIL too
   WARN ledger-open   a decisions.md line still queued / pending / "not run yet" after 7 days
                      (strike the word through with the outcome once it is settled)
   WARN measured      the rules or the default model/effort changed since the last comply run,
@@ -36,8 +38,11 @@ Exit 1 on any FAIL (or a selftest miss), else 0.
 """
 import argparse
 import ast
+import contextlib
 import datetime as dt
 import fnmatch
+import importlib.util
+import io
 import hashlib
 import json
 import os
@@ -63,7 +68,35 @@ GUARD = CLAUDE / "hooks/agent-launch-guard.py"
 COMMIT_TARGET = CLAUDE / "hooks/commit_target.py"
 # The tables both hooks read shell text by. The guard's WRAPPERS also hold the shell keywords that
 # commit_target.py keeps in KEYWORDS.
-SHARED_TABLES = ("WRAPPERS", "VALUE_OPTIONS", "CODE_OPTIONS", "HANDED_TEXT", "TMUX_RUNS", "TMUX_VALUES", "SHELLS")
+SHARED_TABLES = ("WRAPPERS", "VALUE_OPTIONS", "CODE_OPTIONS", "OWN_ARGUMENT", "PACKAGE_TOOLS", "PACKAGE_RUNS",
+                 "HANDED_TEXT", "TMUX_GLOBAL", "TMUX_VALUES", "SHELLS", "STDIN_SHELL")
+# Shell shapes both hooks must read alike, because equal tables do not make equal code (R1 review,
+# 2026-12-03: 11 of 47 shapes differed). {X} becomes PARITY_COMMIT for the commit gate and
+# PARITY_LAUNCH for the launch guard: the gate finds a commit exactly where the guard denies.
+PARITY_COMMIT, PARITY_LAUNCH = "git commit -m x", "codex exec hi"
+PARITY = (
+    "{X}", "env - {X}", "env -i {X}", "timeout 5 {X}", "timeout .5 {X}", "timeout inf {X}", "timeout -k 5 inf {X}",
+    "time {{ {X}; }}", "coproc {{ {X}; }}", "nice -10 {X}", "nohup {X} &", "setsid --fork {X}", "stdbuf --output=L {X}",
+    "exec -c {X}", "exec -l {X}", "command -p {X}", "builtin exec {X}", "sudo -E -- {X}", "sudo --chroot / {X}",
+    "doas -u root {X}", "chrt -f 10 {X}", "taskset ff {X}", "flock /tmp/l {X}", "flock /tmp/l -c'{X}'",
+    "unbuffer -p {X}", "xargs -r -- {X}", "xargs --delimiter x {X}", "watch -n 1 -- {X}", "watch -s /tmp/shots {X}",
+    "watch -q 3 {X}", "env -a name {X}", "env -S'{X}'", "env -iS '{X}'", "env --split-string='{X}'",
+    "script -q -c'{X}' /dev/null", "script -qc '{X}' /dev/null", "script -q /dev/null -- {X}",
+    "systemd-run --user --pty {X}", "systemd-run --user -t -d {X}", "systemd-run --user --scope --job-mode replace {X}",
+    "npx -c'{X}'", "pnpm exec {X}", "npm exec -c '{X}'", "yarn exec {X}", "pnpm dlx {X}", "bun x {X}",
+    "eval \"{X}\"", "x='{X}'; eval \"$x\"", "x='{X}'; $x", "x='{X}'; bash -c \"$x\"", "sudo sh -c \"{X}\"", "bash -c '{X}'", "bash <<< '{X}'",
+    "bash -s -- arg <<'EOF'\n{X}\nEOF", "bash -s <<'EOF'\n{X}\nEOF", "sh -s - <<'EOF'\n{X}\nEOF",
+    "sudo bash <<'EOF'\n{X}\nEOF", "trap '{X}' EXIT", "trap -- '{X}' EXIT", "find . -ok {X} \\;",
+    "find . -exec {X} {{}} \\; -print", "parallel --jobs 2 {X} ::: a", "parallel ::: '{X}'", "parallel {{}} ::: '{X}'",
+    "tmux new-window '{X}'", "tmux new -d -c /w '{X}'", "tmux -c '{X}'", "tmux send-keys -t s -l '{X}'",
+    "tmux split-window -p 50 '{X}'", "tmux split-window -f '{X}'", "tmux new-window -S '{X}'",
+    "tmux run-shell -d 1 '{X}'", "{X} &", "( {X} )", "if true; then {X}; fi", "while false; do {X}; done",
+    "case a in a) {X};; esac", "f() {{ {X}; }}; f", "! {X}", "{X} || true", "true && {X}", "echo $( {X} )",
+    "echo `{X}`", "cat <<< \"$({X})\"",
+    # Mentions: neither may fire.
+    "echo '{X}'", "grep -n '{X}' notes.md", "cat >> log <<'EOF'\n{X}\nEOF", "trap 'echo {X}' ERR",
+    "parallel grep '{X}' ::: a b", "tmux display-message '{X}'", "tmux new -s '{X}' -d",
+)
 # Claude Code names a memory bucket after its directory, every character outside [A-Za-z0-9-] a "-".
 MEMORY_REL = Path("projects") / re.sub(r"[^A-Za-z0-9-]", "-", str(HOME)) / "memory"
 
@@ -212,15 +245,60 @@ def check_memory_index(memory: Path) -> None:
 
 
 def literal_tables(path: Path) -> dict:
-    """A Python file's module-level literal assignments, read without running it."""
+    """A Python file's module-level literal assignments and re.compile() patterns, read without running it."""
     found = {}
     for node in ast.parse(path.read_text()).body:
         if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            value = node.value
+            if (isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute) and value.func.attr == "compile"
+                    and isinstance(value.func.value, ast.Name) and value.func.value.id == "re"):
+                found[node.targets[0].id] = ast.unparse(value)
+                continue
             try:
-                found[node.targets[0].id] = ast.literal_eval(node.value)
+                found[node.targets[0].id] = ast.literal_eval(value)
             except ValueError:
                 pass
     return found
+
+
+def load(path: Path):
+    """Import a hook from its file without writing a bytecode cache beside it."""
+    spec = importlib.util.spec_from_file_location(path.stem.replace("-", "_"), path)
+    module = importlib.util.module_from_spec(spec)
+    saved, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = saved
+    return module
+
+
+def guard_denies(guard, command: str) -> bool:
+    out = io.StringIO()
+    with contextlib.suppress(SystemExit), contextlib.redirect_stdout(out):
+        guard.judge(command)
+    return '"deny"' in out.getvalue()
+
+
+def check_parity(guard: Path, target: Path) -> None:
+    """Run PARITY through both hooks: where one finds its program and the other does not, a FAIL."""
+    try:
+        launch_guard, commit_gate = load(guard), load(target)
+    except Exception as error:
+        report("FAIL", "parsers", f"{guard.name}, {target.name}", f"could not load: {type(error).__name__}: {error}")
+        return
+    for shape in PARITY:
+        try:
+            payload = json.dumps({"tool_input": {"command": shape.format(X=PARITY_COMMIT)}, "cwd": "/repo"})
+            commits = bool(commit_gate.targets(payload))
+            launches = guard_denies(launch_guard, shape.format(X=PARITY_LAUNCH))
+        except Exception as error:
+            report("FAIL", "parsers", f"corpus {shape!r}", f"crashed: {type(error).__name__}: {error}")
+            continue
+        if commits != launches:
+            report("FAIL", "parsers", f"corpus {shape!r}",
+                   f"the commit gate {'gates' if commits else 'misses'} it, the launch guard "
+                   f"{'denies' if launches else 'passes'} it: read it alike in both")
 
 
 def difference(guard, target) -> str:
@@ -233,15 +311,28 @@ def difference(guard, target) -> str:
     return "missing from one file or not a literal"
 
 
-def check_parsers(guard: Path = GUARD, target: Path = COMMIT_TARGET) -> None:
-    if not (guard.exists() and target.exists()):
+def check_parsers(guard: Path = GUARD, target: Path = COMMIT_TARGET, parity: bool = True) -> None:
+    missing = [path for path in (guard, target) if not path.exists()]
+    for path in missing:
+        report("FAIL", "parsers", path.name, "missing: the other hook's tables have nothing to be checked against")
+    if missing:
         return
-    a, b = literal_tables(guard), literal_tables(target)
-    a["WRAPPERS"] = a.get("WRAPPERS", set()) - b.get("KEYWORDS", set())
+    try:
+        a, b = literal_tables(guard), literal_tables(target)
+    except (SyntaxError, TypeError, ValueError) as error:
+        report("FAIL", "parsers", f"{guard.name}, {target.name}: {error}", f"does not parse ({type(error).__name__})")
+        return
+    if "WRAPPERS" in a:
+        a["WRAPPERS"] = a["WRAPPERS"] - b.get("KEYWORDS", set())
     for name in SHARED_TABLES:
-        if a.get(name) != b.get(name):
+        absent = [path.name for path, tables in ((guard, a), (target, b)) if name not in tables]
+        if absent:
+            report("FAIL", "parsers", f"{target.name}:{name}", f"missing from {' and '.join(absent)}: both keep it")
+        elif a[name] != b[name]:
             report("FAIL", "parsers", f"{target.name}:{name}",
-                   f"differs from {guard.name} ({difference(a.get(name), b.get(name))}): change both")
+                   f"differs from {guard.name} ({difference(a[name], b[name])}): change both")
+    if parity:
+        check_parity(guard, target)
 
 
 def check_ledger(today: dt.date) -> None:
@@ -312,9 +403,19 @@ def selftest() -> int:
         (memory / "kept.md").write_text("kept\n")
         (memory / "unlisted.md").write_text("unlisted\n")
         (root / "ok.txt").write_text(f"{cite}/kept-elsewhere\tplanted suppression\n")
-        (root / "guard.py").write_text('WRAPPERS = {"sudo", "watch", "if"}\nSHELLS = {"bash"}\n')
-        (root / "target.py").write_text('WRAPPERS = {"sudo"}\nKEYWORDS = {"if"}\nSHELLS = {"bash"}\n')
-        (root / "twin.py").write_text('WRAPPERS = {"sudo", "watch"}\nKEYWORDS = {"if"}\nSHELLS = {"bash"}\n')
+        rest = "".join(f"{name} = set()\n" for name in SHARED_TABLES if name not in ("WRAPPERS", "STDIN_SHELL"))
+        rest += 'STDIN_SHELL = re.compile(r"sh")\n'
+        (root / "guard.py").write_text('WRAPPERS = {"sudo", "watch", "if"}\n' + rest)
+        (root / "target.py").write_text('WRAPPERS = {"sudo"}\nKEYWORDS = {"if"}\n' + rest)
+        (root / "twin.py").write_text('WRAPPERS = {"sudo", "watch"}\nKEYWORDS = {"if"}\n' + rest)
+        (root / "lacking.py").write_text('WRAPPERS = {"sudo", "watch"}\nKEYWORDS = {"if"}\n' + rest.replace("PACKAGE_RUNS = set()\n", ""))
+        (root / "broken.py").write_text("WRAPPERS = {\n")
+        (root / "deny_all.py").write_text("import json, sys\ndef judge(command):\n    if 'codex' in command:\n"
+                                          "        print(json.dumps({'hookSpecificOutput': {'permissionDecision': 'deny'}}))\n"
+                                          "        sys.exit(0)\n")
+        (root / "deaf.py").write_text("def targets(raw):\n    return []\n")
+        (root / "hears.py").write_text("import json\ndef targets(raw):\n"
+                                       "    return ['/repo'] if 'git commit' in json.loads(raw)['tool_input']['command'] else []\n")
         stale = root / "comply.py"
         stale.write_text(re.sub(r'("agent-launch-guard\.py": ")[0-9a-f]{64}', r"\g<1>" + "0" * 64, COMPLY.read_text()))
         OK_FILE, COMPLY = root / "ok.txt", stale
@@ -324,8 +425,17 @@ def selftest() -> int:
             check_toolkit(root / "CLAUDE.md", root)
             check_memory_index(memory)
             check_hooks()
-            check_parsers(root / "guard.py", root / "target.py")  # `watch` missing: one finding
-            check_parsers(root / "guard.py", root / "twin.py")  # the same tables: quiet
+            check_parsers(root / "guard.py", root / "target.py", parity=False)  # `watch` missing: one finding
+            check_parsers(root / "guard.py", root / "twin.py", parity=False)  # the same tables: quiet
+            check_parsers(root / "guard.py", root / "lacking.py", parity=False)  # a table absent: one finding
+            check_parsers(root / "guard.py", root / "gone.py", parity=False)  # a hook missing: one finding
+            check_parsers(root / "guard.py", root / "broken.py", parity=False)  # does not parse: one finding
+            before = len(findings)
+            check_parity(root / "deny_all.py", root / "deaf.py")  # every shape read differently
+            planted = len(findings) - before
+            check_parity(root / "deny_all.py", root / "hears.py")  # read alike: quiet
+            quiet = len(findings) - before - planted
+            del findings[before:]
         finally:
             OK_FILE, COMPLY = saved
         got = [(kind, message.replace(cite, "~BOX")) for level, kind, _, message in findings if level == "FAIL"]
@@ -338,6 +448,9 @@ def selftest() -> int:
         ("memory-index", "points at missing gone.md"),
         ("memory-index", "memory file not listed in MEMORY.md"),
         ("parsers", "differs from guard.py (only the guard has ['watch']): change both"),
+        ("parsers", "missing from lacking.py: both keep it"),
+        ("parsers", "missing: the other hook's tables have nothing to be checked against"),
+        ("parsers", "does not parse (SyntaxError)"),
     ]
     hooks = [g for g in got if g[0] == "hooks"]
     got = [g for g in got if g[0] != "hooks"]
@@ -352,6 +465,10 @@ def selftest() -> int:
             bad += 1
     if len(hooks) != 1:
         print(f"FAIL  hooks: a stale pin gave {len(hooks)} findings, want 1")
+        bad += 1
+    if planted != len(PARITY) or quiet:
+        print(f"FAIL  parsers: the corpus gave {planted} findings on a planted split (want {len(PARITY)}) "
+              f"and {quiet} on a pair that agrees (want 0)")
         bad += 1
     print(f"rules-check selftest: {'PASS' if not bad else f'{bad} failure(s)'}")
     return 1 if bad else 0
