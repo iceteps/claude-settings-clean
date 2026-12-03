@@ -10,13 +10,15 @@ It reads the command line, nested shell text (`bash -c`, `eval`, `env -S`, `$(..
 heredoc fed to a shell), one variable assignment and one level of script. Not airtight, and these are
 examples, not a full list: `./script` run directly, `echo ... | bash`, `awk` and shell text inside
 another language's strings, an unquoted heredoc's substitutions, a name built at run time, a variable
-inside a longer word (`bash -c "true; $x"`, which the commit gate reads), a python runner module's own
-options (`python3 -m pdb -c continue x.py`, `-m cProfile -o out x.py`), an interpreter
-option missing from its value table (`node --cpu-prof-dir /p x.js`), perl's -E, tmux commands other than
+inside a longer word (`bash -c "true; $x"`, which the commit gate reads), a python runner module's option
+that takes a value (`python3 -m cProfile -o out x.py`, `-m coverage run --rcfile rc x.py`), an interpreter
+option missing from its value table (`node --cpu-prof-dir /p x.js`), perl's -E, perl or ruby code attached
+after a digit switch (`perl -0777ne'...'`, never judged), tmux commands other than
 new/split/respawn/run/send (if-shell, popup, pipe-pane), their abbreviations and chained commands,
 parallel's value options before its command, and parallel inputs run through `{1}` or `sh -c {}`. It
-catches the mistake, not an adversary. It can also read too much: a python package directory or a script
-that is not a file yet (`python3 run DATA`) leave DATA in the script's place, and a launch in DATA denies.
+catches the mistake, not an adversary. It can also read too much: a python package directory, a script
+that is not a file yet (`python3 run DATA`) or that digit-switch code (`perl -0777ne'...' DATA`) leave DATA
+in the script's place, and a launch in DATA denies.
 A hook error denies; text the lexer cannot parse is judged line by line.
 Disable: remove its PreToolUse entry from ~/.claude/settings.json.
 """
@@ -423,6 +425,7 @@ def check(words):
         # The script is the first plain word, unless the code came first: from stdin, a module or an inline option.
         # Past the script or that code, the words are its own arguments: a data file there is never read as code.
         inline = stdin = fed = None
+        runner = False
         values = INTERPRETER_VALUES.get(name, ())
         for index, word in enumerate(rest):
             code = rest[index + 1] if index + 1 < len(rest) else None
@@ -439,26 +442,27 @@ def check(words):
                 judge(code)
                 break
             if index and REDIRECT.fullmatch(rest[index - 1]):
-                fed = word if rest[index - 1].lstrip("0123456789") in ("<", "<>") else fed  # <> opens it read-write
+                fed = word if rest[index - 1].lstrip("0") in ("<", "<>") else fed  # fd 0 only; <> opens it read-write
                 continue
             redirect = REDIRECT.match(word)
-            if redirect and redirect.group().lstrip("0123456789") in ("<", "<>") and redirect.end() < len(word):
+            if redirect and redirect.group().lstrip("0") in ("<", "<>") and redirect.end() < len(word):
                 fed = word[redirect.end():]
             if redirect or stdin is not None:
                 continue  # a redirection, or an argument of the code stdin brings (a later -c still wins, above)
             if word == "/dev/stdin" or (SHELL_STDIN_FLAG.fullmatch(word) if name in SHELLS else word == "-"):
                 stdin = index
                 continue
-            if name.startswith("python") and PYTHON_MODULE_FLAG.fullmatch(word) and (
-                    word.partition("m")[2] or code) not in SCRIPT_MODULES:
-                break
-            if name in ATTACHED_INLINE and ATTACHED_INLINE[name].fullmatch(word):
+            if name.startswith("python") and PYTHON_MODULE_FLAG.fullmatch(word):
+                if (word.partition("m")[2] or code) not in SCRIPT_MODULES:
+                    break
+                runner = True  # its own options follow: python3 -m pdb -ccontinue x.py runs x.py
+            if name in ATTACHED_INLINE and not runner and ATTACHED_INLINE[name].fullmatch(word):
                 inline = index if inline is None else inline  # perl -ne'print' DATA: DATA is its input
             elif code is not None and INLINE_CODE_FLAG.fullmatch(word):
                 if starts_agent(f" {code} "):
                     deny(MESSAGE.format(agent="an agent from inline code"))
                 # A shell's code flag is -c, read above: its -e and -p take none (bash -euo pipefail x.sh).
-                if (inline is None and not code.startswith("-") and not REDIRECT.match(code)
+                if (inline is None and not runner and not code.startswith("-") and not REDIRECT.match(code)
                         and name not in SHELLS | {"source", "."}):
                     inline = index + 1
             attached = ATTACHED_CODE.fullmatch(word) if name not in SHELLS | {"source", "."} else None

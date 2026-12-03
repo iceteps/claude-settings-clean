@@ -339,7 +339,7 @@ def check_parity(guard: Path, target: Path) -> None:
     except Exception as error:
         report("FAIL", "parsers", target.name, f"its --self-test crashed: {type(error).__name__}: {error}")
         return
-    if failed:
+    if failed or any(line.startswith("FAIL") for line in out.getvalue().splitlines()):
         first = next((line for line in out.getvalue().splitlines() if line.startswith("FAIL")), "no FAIL line")
         report("FAIL", "parsers", target.name, f"its --self-test fails: {first}")
 
@@ -442,7 +442,8 @@ def selftest() -> int:
              ("codex_oracle.py", "oracle_gate.py"): len(PARITY), ("deny_everything.py", "oracle_gate.py"): len(PARITY_MENTIONS),
              ("oracle_guard.py", "failing_gate.py"): 1, ("oracle_guard.py", "no_self_test.py"): 1,
              ("oracle_guard.py", "raising_self_test.py"): 1, ("oracle_guard.py", "unloadable.py"): 1,
-             ("oracle_guard.py", "crashing_gate.py"): len(PARITY) + len(PARITY_MENTIONS)}
+             ("oracle_guard.py", "crashing_gate.py"): len(PARITY) + len(PARITY_MENTIONS),
+             ("oracle_guard.py", "fail_line_gate.py"): 1}
     counts = []
     with tempfile.TemporaryDirectory(prefix="rules-check-selftest-", dir=CLAUDE / "state") as box:
         root, cite = Path(box), "~/" + str(Path(box).relative_to(HOME))
@@ -504,6 +505,8 @@ def selftest() -> int:
             "        print(json.dumps({'hookSpecificOutput': {'permissionDecision': 'deny'}}))\n        sys.exit(0)\n")
         (root / "failing_gate.py").write_text((root / "oracle_gate.py").read_text()
                                               + "def self_test():\n    print('FAIL planted')\n    return 1\n")
+        (root / "fail_line_gate.py").write_text((root / "oracle_gate.py").read_text()
+                                                + "def self_test():\n    print('FAIL planted')\n    return 0\n")
         stale = root / "comply.py"
         stale.write_text(re.sub(r'("agent-launch-guard\.py": ")[0-9a-f]{64}', r"\g<1>" + "0" * 64, COMPLY.read_text()))
         OK_FILE, COMPLY = root / "ok.txt", stale
