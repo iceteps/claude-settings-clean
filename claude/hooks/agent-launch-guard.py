@@ -6,21 +6,30 @@ it to read them and an approve-all script let it. Deliberate routes keep working
 a project's `npm run` is that project's own, and
 information commands are harmless. The owner's own `! codex ...` never passes through this hook.
 
-It reads the command line, nested shell text (`bash -c`, `eval`, `env -S`, `$(...)`, backticks, a
-heredoc fed to a shell), one variable assignment and one level of script. Not airtight, and these are
-examples, not a full list: `./script` run directly, `echo ... | bash`, `awk` and shell text inside
-another language's strings, an unquoted heredoc's substitutions, a name built at run time, a variable
-inside a longer word (`bash -c "true; $x"`, which the commit gate reads), a python runner module's option
-that takes a value (`python3 -m cProfile -o out x.py`, `-m coverage run --rcfile rc x.py`), an interpreter
-option missing from its value table (`node --cpu-prof-dir /p x.js`), perl's -E, perl or ruby code after a
-digit switch, attached or as the next word (`perl -0777ne'...'`, never judged), a here-string to an interpreter
-that is not a shell (`python3 <<< "..."`), what stdin feeds a runner module (pdb runs it as debugger commands,
-and an unknown command as python), a python package run with -m, tmux commands other than
-new/split/respawn/run/send (if-shell, popup, pipe-pane), their abbreviations and chained commands,
-parallel's value options before its command, and parallel inputs run through `{1}` or `sh -c {}`. It
-catches the mistake, not an adversary. It can also read too much: a python package directory, a script
-that is not a file yet (`python3 run DATA`) or that digit-switch code (`perl -0777ne'...' DATA`) leave DATA
-in the script's place, and a launch in DATA denies.
+It reads the command line, nested shell text (`bash -c`, `eval`, `env -S`, `$(...)`, backticks, a heredoc fed to
+a shell), one variable assignment and one level of script. Not airtight, and these are examples, not a full list:
+`./script` run directly, `echo ... | bash`, `awk` and shell text inside another language's strings, an unquoted
+heredoc's substitutions, a name built at run time, a variable inside a longer word (`bash -c "true; $x"`, which
+the commit gate reads), a runner module's option that takes a value and is missing from RUNNER_VALUES
+(`-m coverage run --rcfile rc x.py`), an interpreter option missing from its value table
+(`node --cpu-prof-dir /p x.js`), perl's -E, perl or ruby code after a digit switch, attached or as the next word
+(`perl -0777ne'...'`, never judged), a here-string to an interpreter that is not a shell (`python3 <<< "..."`), a
+python package run with -m, a module run by its name or found by discovery (`-m unittest test_probe`, a bare
+`-m unittest` or `-m pytest`, `-m pytest -p probe`, `-m inspect probe`, `-m runpy probe`,
+`-m trace -t --module probe`, `-m uvicorn app:app`), a script that runs its argument (`python3 runner.py x.py`,
+`python3 - x.py < runner.py`), code a module takes as text (`-m timeit '...'`), any file but the first of a
+module off DATA_MODULES, a relative name after a `cd` in the same command (`cd d && python3 x.py` reads x.py from
+the hook's own folder), a descriptor opened by an earlier command (`exec 3<x; python3 <&3`), `&>`
+(`python3 &>log <x.py` is cut at the &), pdb's --command, a here-string on a numbered descriptor
+(`bash 0<<<"..."`), tmux commands other than new/split/respawn/run/send (if-shell, popup, pipe-pane), their
+abbreviations and chained commands, parallel's value options before its command, and parallel inputs run through
+`{1}` or `sh -c {}`. It catches the mistake, not an adversary. It can also read too much: a python package
+directory, a script that is not a file yet (`python3 run DATA`) or that digit-switch code
+(`perl -0777ne'...' DATA`) leave DATA in the script's place, and a launch in DATA denies; a module off
+DATA_MODULES has its first file and its stdin file read, as before the batch (`python3 -m black x.py`); a module
+name python would not import from here is read from here (`PYTHONSAFEPATH=1 python3 -m probe`, `-m sub/probe`,
+pdb's attached `-mprobe`, a name in the hook's folder after a `cd`); and so are pdb's stdin when its script fails
+to start and a copied descriptor that an output redirection reopened (`3<x 3>y 0<&3`).
 A hook error denies; text the lexer cannot parse is judged line by line.
 Disable: remove its PreToolUse entry from ~/.claude/settings.json.
 """
@@ -112,8 +121,35 @@ SHELL_STDIN_FLAG = re.compile(r"-[A-Za-z]*s[A-Za-z]*")
 PYTHON_MODULE_FLAG = re.compile(r"-[bBdEhiIOPqRsStuvVx]*m\S*")
 # Modules that run the script named after them: python3 -m cProfile probe.py runs probe.py.
 SCRIPT_MODULES = {"cProfile", "profile", "pdb", "trace", "coverage"}
-# cProfile's and profile's options that take a value: their -m is a flag, and the module is the first other word.
-RUNNER_VALUES = {"-o", "-s", "--outfile", "--sort"}
+# Modules that run each file they are given in turn (python3 -m unittest probe.py runs probe.py): a .py file, the >>>
+# examples of any other file (doctest, pytest), a path or a name (pydoc). read_module_words() reads them.
+IMPORTERS = {"unittest", "doctest", "pytest", "pydoc", "inspect"}
+# Modules whose command line never runs what it is given or its stdin, read in their source and checked by a real run:
+# their words are data. Any other module run with -m has its first file and its stdin file read, as before the batch.
+DATA_MODULES = {"json", "json.tool", "py_compile", "compileall", "tokenize", "ast", "dis", "symtable", "tabnanny", "pyclbr",
+                "base64", "quopri", "gzip", "zipfile", "tarfile", "zipapp", "pickletools", "pstats", "mimetypes", "fileinput",
+                "filecmp", "encodings.rot_13", "sqlite3", "calendar", "random", "this", "uuid", "platform", "sysconfig",
+                "site", "ensurepip", "venv", "http.server"}
+# Modules that run what stdin brings, line by line (python3 -m code < x.py); a word after them is an error or a
+# subcommand (asyncio ps), so only their stdin file is read.
+STDIN_MODULES = {"code", "asyncio"}
+# Runners whose own -m names a module as python's does; cProfile's and profile's is a flag before the module, and any
+# other runner's -m is its own option (trace's --missing, pytest's marker expression).
+MODULE_RUNNERS = {"pdb", "coverage"}
+# A runner module's own options that take a value (cProfile -o out, trace -C dir, pdb -c command): never its script.
+RUNNER_VALUES = {**dict.fromkeys(("cProfile", "profile"), {"-o", "-s", "--outfile", "--sort"}),
+                 "trace": {"-f", "-C", "--file", "--coverdir", "--ignore-module", "--ignore-dir"}, "pdb": {"-c", "--command"},
+                 "unittest": {"-k", "-s", "-p", "-t", "--durations", "--start-directory", "--pattern", "--top-level-directory"},
+                 "doctest": {"-o", "--option"}, "pydoc": {"-k", "-n", "-p"}}
+# Every long option of the runners whose parser takes a unique abbreviation (optparse, argparse; pdb turns it off), so
+# --out is read as cProfile's --outfile and --cov as trace's --coverdir.
+RUNNER_LONG = {**dict.fromkeys(("cProfile", "profile"), ("--outfile", "--sort", "--help")),
+               "trace": ("--version", "--count", "--trace", "--listfuncs", "--trackcalls", "--report", "--no-report", "--file",
+                         "--coverdir", "--missing", "--summary", "--timing", "--ignore-module", "--ignore-dir", "--module",
+                         "--help"),
+               "unittest": ("--help", "--verbose", "--quiet", "--locals", "--durations", "--failfast", "--catch", "--buffer",
+                            "--start-directory", "--pattern", "--top-level-directory"),
+               "doctest": ("--help", "--verbose", "--option", "--fail-fast")}
 # Python's own no-value switches; with -I or -P among them, -m never imports from the current folder.
 PYTHON_FLAGS = re.compile(r"-[bBdEhiIOPqRsStuvVx]+")
 # Code attached to its option (python3 -c"...", perl -e'...', node --eval=...): judged, as it runs.
@@ -389,8 +425,8 @@ def starts_agent(text):
     return bool(STARTS.search(text))
 
 
-def read_script(path):
-    """Deny when the script file at path starts an agent."""
+def read_script(path, examples=False):
+    """Deny when the script file at path starts an agent; with examples, only its >>> examples count (doctest runs them)."""
     # The owner's own tools sandbox what they start, and test files only use fakes.
     real = os.path.realpath(path)
     if real.startswith(os.path.expanduser("~/.claude/skills/")) or "/tests/" in real or ".test." in real:
@@ -401,6 +437,9 @@ def read_script(path):
     except OSError:
         # The shell cannot read it either, so nothing starts from it.
         return
+    if examples:
+        script = "\n".join(line.lstrip()[4:] for line in script.splitlines()
+                           if line.lstrip()[:4] in (">>> ", "... ") or line.strip() in (">>>", "..."))
     if starts_agent(script):
         deny(MESSAGE.format(agent=f"an agent from {path}"))
 
@@ -422,6 +461,88 @@ def feeds(operator, target, files):
     descriptor = operator.rstrip("<>").lstrip("0") or "0"
     files[descriptor] = files.get(source.lstrip("0") or "0", target) if source.isdigit() else target
     return files[descriptor] if descriptor == "0" else None
+
+
+def stdin_file(words):
+    """The file the words' input redirections leave on stdin, else None."""
+    files, fed = {}, None
+    for index, word in enumerate(words):
+        redirect = REDIRECT.match(word)
+        if index and REDIRECT.fullmatch(words[index - 1]):
+            fed = feeds(words[index - 1], word, files) or fed
+        elif redirect and redirect.end() < len(word):
+            fed = feeds(redirect.group(), word[redirect.end():], files) or fed
+    return fed
+
+
+def abbreviations(values, longs):
+    """values with each unique abbreviation of a long one among longs: optparse and argparse take --out for --outfile."""
+    return set(values) | {name[:end] for name in values if name.startswith("--") for end in range(3, len(name))
+                          if [other for other in longs if other.startswith(name[:end])] == [name]}
+
+
+def read_module_words(module, words, fed, safe):
+    """Read what a module run with -m runs among the words after it; fed is the file on its stdin.
+
+    A test runner, doctest and pydoc run each word in turn: a .py file (unittest and inspect import it from here, so
+    -I or -P stops them), the >>> examples of another file (doctest, pytest), and for pydoc a name, any file named by a
+    path and /dev/stdin. doctest and inspect stop at a file that is not there, pydoc at a path that is not there and at
+    its search and server options. A module off DATA_MODULES is read as before the batch: its first file and its stdin."""
+    values = abbreviations(RUNNER_VALUES.get(module, ()), RUNNER_LONG.get(module, ()))
+    fed = os.path.expanduser(fed) if fed else None
+    target = False  # the word is a redirection's target or an option's value
+    for index, word in enumerate(words):
+        if target:
+            target = False
+            continue
+        if REDIRECT.match(word):
+            target = bool(REDIRECT.fullmatch(word))
+            continue
+        path = os.path.expanduser(word)
+        if module not in IMPORTERS:
+            code = words[index + 1] if index + 1 < len(words) else None
+            if code is not None and INLINE_CODE_FLAG.fullmatch(word) and starts_agent(f" {code} "):
+                deny(MESSAGE.format(agent="an agent from inline code"))
+            if not word.startswith("-") and os.path.isfile(path):
+                read_script(path)
+                break
+            continue
+        if word.startswith("-") and word != "-":
+            if module == "pydoc" and not word.startswith("--") and set(word[1:]) & set("kpnb"):
+                return  # pydoc searches or serves: no name is read
+            found = option(word, values)
+            target = bool(found) and found[1] is None
+            continue
+        if word in ("-", "/dev/stdin"):
+            if module == "inspect" or word == "-" and module == "doctest":
+                return  # inspect imports one name; doctest stops at a file named - that is not there
+            if word == "/dev/stdin" and module in ("doctest", "pydoc") and fed and os.path.isfile(fed):
+                read_script(fed, examples=module == "doctest")  # doctest runs its examples, pydoc imports it
+            continue
+        if module == "pydoc":
+            if "/" not in word:
+                read_module(word)  # a name: pydoc imports it, and puts this folder on sys.path even under -I
+            elif not os.path.exists(path):
+                return  # pydoc stops at a path that is not there
+            elif os.path.isfile(path):
+                read_script(path)  # pydoc imports a file named by a path, whatever its extension
+            continue
+        exists = os.path.isfile(path.split("::")[0] if module == "pytest" else path)
+        if not exists:
+            if module in ("doctest", "inspect"):
+                return
+            continue  # a test name, a node id or a directory
+        if module == "pytest":
+            path = path.split("::")[0]
+        if path.endswith(".py"):
+            if not (safe and module in ("unittest", "inspect")):
+                read_script(path)
+        elif module in ("doctest", "pytest"):
+            read_script(path, examples=True)
+        if module == "inspect":
+            return
+    if module not in IMPORTERS and fed and os.path.isfile(fed):
+        read_script(fed)
 
 
 def handed(name, rest):
@@ -458,7 +579,7 @@ def check(words):
             taken = option(rest[index - 1], values) if index and rest[index - 1].startswith("-") else None
             if taken and taken[1] is None:
                 # The value of the option before it. A file there runs first (node -r ./setup.js x.js), and the script follows.
-                if stdin is None and inline is None and os.path.isfile(os.path.expanduser(word)):
+                if runner is None and stdin is None and inline is None and os.path.isfile(os.path.expanduser(word)):
                     read_script(os.path.expanduser(word))
                 continue
             if name in SHELLS and word.startswith("<<<"):
@@ -481,23 +602,31 @@ def check(words):
                 stdin = index
                 continue
             module = None
-            if flagged and not word.startswith("-") and rest[index - 1] not in RUNNER_VALUES:
-                module, flagged = word, False
-            elif name.startswith("python") and inline is None and runner != "trace" and PYTHON_MODULE_FLAG.fullmatch(word):
-                # trace's own -m is --missing, a flag; cProfile's and profile's is a flag before the module.
+            if flagged and not word.startswith("-"):
+                module, flagged = word, False  # the values of -o and -s were passed over above
+            elif runner in ("cProfile", "profile") and word.startswith("-") and not word.startswith("--"):
+                # optparse: -m is a flag before the module; -o or -s takes the rest of the word or the next word (-ms time).
+                found = option(word, values)
+                flagged = flagged or "m" in word[1:word.index(found[0][1], 1) if found else len(word)]
+            elif (name.startswith("python") and inline is None and (runner is None or runner in MODULE_RUNNERS)
+                  and PYTHON_MODULE_FLAG.fullmatch(word)):
                 safe = safe or (runner is None and bool({"I", "P"} & set(word.partition("m")[0])))
-                flagged = runner in ("cProfile", "profile") and not word.partition("m")[2]
-                module = None if flagged else word.partition("m")[2] or code
-                if module is None and not flagged:
+                module = word.partition("m")[2] or code
+                if module is None:
                     break
             elif name.startswith("python") and runner is None and PYTHON_FLAGS.fullmatch(word):
                 safe = safe or bool({"I", "P"} & set(word))
             if module is not None:
                 if not safe:
                     read_module(module)  # python imports its top name from here first: -m probe.py runs probe.py
-                if module not in SCRIPT_MODULES:
+                if module in DATA_MODULES:
+                    break
+                if module not in SCRIPT_MODULES | STDIN_MODULES:
+                    after = index + 1 if module == word or word.partition("m")[2] else index + 2  # past the module's name
+                    read_module_words(module, rest[after:], stdin_file(rest), safe)
                     break
                 runner = module  # its own options follow: python3 -m pdb -ccontinue x.py runs x.py
+                values = abbreviations(RUNNER_VALUES.get(runner, ()), RUNNER_LONG.get(runner, ()))
             if flagged:
                 continue
             if name in ATTACHED_INLINE and not runner and ATTACHED_INLINE[name].fullmatch(word):
@@ -515,6 +644,8 @@ def check(words):
             # The word a code flag took is still read when it is a file, so a loose match (-Xdev) never hides a script.
             if inline is not None and index != inline and not word.startswith("-"):
                 break
+            if runner in STDIN_MODULES and not word.startswith("-") and word != runner:
+                break
             if not word.startswith("-") and os.path.isfile(os.path.expanduser(word)):
                 read_script(os.path.expanduser(word))
                 break
@@ -524,6 +655,11 @@ def check(words):
         else:
             if fed is not None and inline is None and not flagged and os.path.isfile(os.path.expanduser(fed)):
                 read_script(os.path.expanduser(fed))  # no script, inline code or module: the file fed to stdin is the code
+        if runner == "pdb":
+            # pdb reads its commands from stdin, wherever the scan stopped, and runs one it does not know as python.
+            fed = stdin_file(rest)
+            if fed is not None and os.path.isfile(os.path.expanduser(fed)):
+                read_script(os.path.expanduser(fed))
 
 
 def expand(word, variables, split):
