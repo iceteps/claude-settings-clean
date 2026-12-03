@@ -64,8 +64,9 @@ BROWSERS = ["/usr/lib/chromium", "/usr/bin/chromium", "/usr/bin/chromium-browser
 PLUGIN_REGISTRY = Path.home() / ".claude/plugins/installed_plugins.json"
 USER_SETTINGS = Path.home() / ".claude/settings.json"
 # User hooks run outside the OS sandbox in every session. Each one here was read
-# and only inspects the tool input or prompt; any other must stand down when
-# COMPLY_SANDBOX is set. `comply selftest` enforces this.
+# and only inspects the hook input (the tool's input and result) or the prompt;
+# any other must stand down when COMPLY_SANDBOX is set. `comply selftest`
+# enforces this.
 # Wider than that, and accepted on review: agent-launch-guard.py reads a script
 # the command names, reporting only its path; context-guard.py reads the
 # transcript, writes one integer to a sanitized marker in ~/.claude/state, and
@@ -73,11 +74,12 @@ USER_SETTINGS = Path.home() / ".claude/settings.json"
 # Pinned by content: an edit to a reviewed hook needs a fresh review.
 REVIEWED_USER_HOOKS = {
     "agent-launch-guard.py": "467933cb61b24fcf12ca5faba8728c311df4307bf37d1524b8f25729ba4f48ab",
-    "context-guard.py": "93d16bba61ea547fd3e115facfc772c117ce1e94b9b36754be424e53e11164d3",
+    "context-guard.py": "26439c505d8fd642e62fc387b22e48944045bfdfdc56708f91232fbc7f202402",
     "doctrine-nudge.sh": "65d6fb485a0b6c396564befc6a2f8e235da1db6cd51db9e129a99648cad214b9",
     "workflow-log-guard.sh": "fd0719eb13e4188226f312a13a638fc0ab8d340e4780a1dfbf2516d12ce6be55",
     "boundary-fence.py": "f6469e6a092aec59afd26b86c81aa114108c2f82ff8876a04ec0b661463b79a6",
     "backup-delete-guard.py": "f314603355c7bbe3379a61f54c9060b2c8aa305d7d59e8629bb1e03abb11f4b3",
+    "rule-merge-check.py": "bca59b96622a0dc31de783d48b612cbaf8b9f230102f8e8d8ca42fbade3bebca",
 }
 COMPLY_GUARD = re.compile(r'^\s*\[\s*-n\s+"\$\{COMPLY_SANDBOX:-\}"\s*\]\s*&&\s*exit 0\s*$', re.MULTILINE)
 
