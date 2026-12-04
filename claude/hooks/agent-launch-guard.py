@@ -50,6 +50,8 @@ redirection reopened (`3<x 3>y 0<&3`).
 Once the hook's own folder is gone, a relative path through `..` to a real file is a hook error
 (`python3 ../x.py`).
 A hook error denies; text the lexer cannot parse is judged line by line.
+Crafted text can hold the hook past its timeout (10 s in ~/.claude/settings.json): STARTS takes quadratic time on
+it, and a 170 KB file repeating `run('` kept the hook busy 13 s. What Claude Code then does is not checked.
 Disable: remove its PreToolUse entry from ~/.claude/settings.json.
 """
 import json

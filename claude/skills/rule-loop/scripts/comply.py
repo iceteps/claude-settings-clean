@@ -87,7 +87,7 @@ USER_SETTINGS = Path.home() / ".claude/settings.json"
 # removes its own marker and week-old markers there.
 # Pinned by content: an edit to a reviewed hook needs a fresh review.
 REVIEWED_USER_HOOKS = {
-    "agent-launch-guard.py": "3106767591a40acc42905d997cc577060903fe13d852b19b38e93716c77dcf60",
+    "agent-launch-guard.py": "a1452493ef0860fb55fcb751cb9556ca5eeda053dbd35d9fc2c0091e5594e63f",
     "context-guard.py": "26439c505d8fd642e62fc387b22e48944045bfdfdc56708f91232fbc7f202402",
     "doctrine-nudge.sh": "65d6fb485a0b6c396564befc6a2f8e235da1db6cd51db9e129a99648cad214b9",
     "workflow-log-guard.sh": "fd0719eb13e4188226f312a13a638fc0ab8d340e4780a1dfbf2516d12ce6be55",
