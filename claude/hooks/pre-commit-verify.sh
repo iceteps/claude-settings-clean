@@ -37,6 +37,7 @@ payload=$(cat)
 # first escaped quote and let a commit through unverified (2026-12-01); see
 # commit_target.py for both failures.
 # Kept in step with gate-scripts/scripts/pre-commit-gate.sh and MYAPP's scripts/hooks/pre-commit-gate.sh.
+# codex-hooks (agent-tools) moves this $HOME/.claude/hooks/ path in Codex's copy: coupled, see its FILEMAP.md.
 err=$(mktemp 2>/dev/null) || err=""
 if ! targets=$(printf '%s' "$payload" | python3 -I "$HOME/.claude/hooks/commit_target.py" 2>"${err:-/dev/null}"); then
   # The parser could not run or failed on this command, so where a commit lands is unknown: block,
@@ -74,7 +75,10 @@ gate() {
     # The gate reads its repo from CLAUDE_PROJECT_DIR: name the repo committed to,
     # not the session's project, or it judges (or skips) the wrong one.
     printf '%s' "$payload" | CLAUDE_PROJECT_DIR="$root" ./scripts/hooks/pre-commit-gate.sh
-    return $?
+    status=$?
+    # Codex blocks on exit 2 only with a reason on stderr, and a gate may block without one.
+    [ "$status" -eq 2 ] && echo "COMMIT BLOCKED by $(basename "$root")'s scripts/hooks/pre-commit-gate.sh (exit 2)." >&2
+    return $status
   fi
 
   [ -f package.json ] || return 0

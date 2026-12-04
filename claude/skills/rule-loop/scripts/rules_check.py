@@ -20,6 +20,14 @@ not a feeling. FAIL classes are calibrated to zero false positives; WARN classes
   FAIL size          CLAUDE.md is larger than the size the owner last approved: a rule went
                      in without anything merged or dropped to make room (2026-12-03); a record
                      that is unreadable or has no why, or none where local/ exists, is a FAIL too
+  FAIL codex         Codex can make a mess again (2026-12-04, owner 3a and 5a): its rules copy or
+                     its managed hooks are stale (codex-rules / codex-hooks --check), ~/AGENTS.md
+                     exists, a hook file is back in ~/.codex, a skill or agent copy is back where
+                     Codex reads it, Codex Desktop's import sync is not off, or a Codex rule
+                     always allows `gh` or `gh api`
+  FAIL models        a modelSettings key no session ran on in 30 days, so its setting binds
+                     nothing (2026-12-02, cause 6), unless models-ok.txt gives the reason; or an
+                     agent file pins a model instead of inheriting the session's (cause 3b)
   WARN ledger-open   a decisions.md line still queued / pending / "not run yet" after 7 days
                      (strike the word through with the outcome once it is settled)
   WARN measured      the rules or the default model/effort changed since the last comply run,
@@ -37,10 +45,13 @@ Machine-specific data lives in ../local/ (never shared in the public clone):
   vendored.json       global files another repo keeps byte-identical: {path: {sha256, copy}}
   secret-paths.txt    HOME-relative paths no tool may touch, shared with the comply fence
   claude-md-size.json the CLAUDE.md size in bytes the owner approved: {bytes, approved, why}
+  models-ok.txt       modelSettings keys kept although no session runs them: a key, a tab, the reason
+  codex-skills-ok.txt where the skill links Codex may read point (the OS's own): a path, a tab, the reason
 
-Usage: rules-check [--root DIR] [--selftest]
+Usage: rules-check [--root DIR] [--selftest] [--notify]
   DIR holds CLAUDE.md and the home memory under projects/ (default ~/.claude).
   --selftest plants one violation per FAIL class, and a look-alike that must stay quiet.
+  --notify also puts a FAIL on the shell board (notify-send -u critical), for the daily timer.
 Exit 1 on any FAIL (or a selftest miss), else 0.
 """
 import argparse
@@ -57,6 +68,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 
 HOME = Path.home()
@@ -72,7 +84,12 @@ OK_FILE = SKILL / "local/rules-check-ok.txt"
 # made in that project's own session; then record the new hash in this file.
 VENDORED_FILE = SKILL / "local/vendored.json"
 SIZE_FILE = SKILL / "local/claude-md-size.json"
+MODELS_OK_FILE = SKILL / "local/models-ok.txt"
+CODEX_SKILLS_OK_FILE = SKILL / "local/codex-skills-ok.txt"
+AGENTS = CLAUDE / "agents"
 GUARD = CLAUDE / "hooks/agent-launch-guard.py"
+CODEX_RULES = CLAUDE / "skills/agent-tools/codex-rules"
+CODEX_HOOKS = CLAUDE / "skills/agent-tools/codex-hooks"
 COMMIT_TARGET = CLAUDE / "hooks/commit_target.py"
 # The tables both hooks read shell text by. The guard's WRAPPERS also hold the shell keywords that
 # commit_target.py keeps in KEYWORDS.
@@ -137,7 +154,12 @@ OPEN_WORDS = re.compile(r"\b(queued|pending|not run yet)\b", re.IGNORECASE)
 DATE = re.compile(r"\b(20\d\d-\d\d-\d\d)\b")
 POINTER = re.compile(r"^- \[[^\]]+\]\(([^)/]+\.md)\)")
 OPEN_AFTER_DAYS = 7
+GH_RULE = "always allows `gh api`, which can change GitHub without asking (removed 2026-12-04, 5a): delete the rule"
+UNREAD = "cannot tell what this rule allows (not written out as plain values): check by hand that it allows no `gh api`"
 CORRECTIONS_AFTER_DAYS = 14
+MODEL_DAYS = 30  # Claude Code keeps transcripts 30 days by default
+TOOL_SECONDS = 300  # a check that hangs must not hold the daily timer
+FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
 
 findings: list[tuple[str, str, str, str]] = []
 
@@ -199,7 +221,12 @@ def check_dead_paths(files: list[Path], root: Path) -> None:
 
 
 def check_hooks() -> None:
-    proc = subprocess.run([sys.executable, "-I", str(COMPLY), "audit"], capture_output=True, text=True)
+    try:
+        proc = subprocess.run([sys.executable, "-I", str(COMPLY), "audit"], capture_output=True, text=True,
+                              timeout=TOOL_SECONDS)
+    except subprocess.TimeoutExpired:
+        report("FAIL", "hooks", "comply audit", f"timed out after {TOOL_SECONDS} s")
+        return
     if proc.returncode != 0:
         for line in proc.stdout.splitlines():
             if line.startswith("FAIL"):
@@ -467,10 +494,277 @@ def check_vendored() -> None:
             report("WARN", "vendored", rel, f"changed: sync {entry['copy']}, then record the new hash in {VENDORED_FILE.name}")
 
 
+def tool_check(tool: Path, kind: str) -> None:
+    """Run a generator's --check; each line it prints to stderr is one finding."""
+    if not tool.exists():
+        report("FAIL", kind, tool.name, "missing: nothing proves Codex's copy is current")
+        return
+    try:
+        proc = subprocess.run([str(tool), "--check"], capture_output=True, text=True, timeout=TOOL_SECONDS)
+    except subprocess.TimeoutExpired:
+        report("FAIL", kind, tool.name, f"--check timed out after {TOOL_SECONDS} s")
+        return
+    if proc.returncode != 0:
+        lines = [l for l in proc.stderr.splitlines() if l.startswith(f"{tool.name}: ") and not l.endswith(":")]
+        for line in lines or [f"exit {proc.returncode}: {proc.stderr.strip()[-200:]}"]:
+            report("FAIL", kind, tool.name, line.removeprefix(f"{tool.name}: "))
+
+
+def check_codex(home: Path = HOME, rules_tool: Path = CODEX_RULES, hooks_tool: Path = CODEX_HOOKS) -> None:
+    """Every Codex mess so far, as a state that must not come back (owner 3a, 2026-12-04)."""
+    codex = home / ".codex"
+    if not codex.is_dir():
+        return  # Codex was never set up here: nothing for it to read or run
+    if not rules_tool.parent.is_dir():  # the public clone ships without agent-tools
+        report("WARN", "codex", rules_tool.parent.name, "not installed: Codex's copies go unchecked")
+        return
+    tool_check(rules_tool, "codex")
+    tool_check(hooks_tool, "codex")
+    if (home / "AGENTS.md").exists():
+        report("FAIL", "codex", "~/AGENTS.md", "exists: Claude Code loads it in every session started in ~ and "
+               "Codex reads it; Codex Desktop's import recreated it on 2026-11-10: delete it")
+    if (codex / "hooks.json").exists():
+        report("FAIL", "codex", "~/.codex/hooks.json", "Codex's guards are managed in /etc/codex (codex-hooks): a "
+               "copy here goes stale and runs beside them; move it out")
+    if (codex / "agents").exists():
+        report("FAIL", "codex", "~/.codex/agents", "agent copies Codex reads go stale (retired 2026-12-03, 11a): remove it")
+    links = listed(CODEX_SKILLS_OK_FILE)
+    for folder in (home / ".agents/skills", codex / "skills"):
+        for entry in sorted(folder.iterdir()) if folder.is_dir() else []:
+            if entry.is_symlink() and under(os.readlink(entry), links):
+                continue
+            if entry.name == ".system" and folder == codex / "skills":
+                continue  # Codex's own bundled skills
+            report("FAIL", "codex", f"~/{entry.relative_to(home)}", "a skill copy Codex reads goes stale "
+                   f"(retired 2026-12-03, 6a): only links {CODEX_SKILLS_OK_FILE.name} lists belong here")
+    config, settings = codex / "config.toml", {}
+    if config.exists():
+        try:
+            settings = tomllib.loads(config.read_text())
+            sync = settings.get("desktop", {}).get("external-agent-import-sync-enabled")
+        except (OSError, tomllib.TOMLDecodeError) as error:
+            sync = f"unreadable ({type(error).__name__})"
+        if sync is not False:
+            report("FAIL", "codex", "~/.codex/config.toml", f"[desktop] external-agent-import-sync-enabled is {sync!r}: "
+                   "it copied Claude's transcripts into Codex (2026-11-10); set it to false")
+    trusted = [Path(path) for path, project in settings.get("projects", {}).items()
+               if isinstance(project, dict) and project.get("trust_level") == "trusted"]
+    for rules in codex_rule_files(codex, trusted, home):
+        shown = f"~/{rules.relative_to(home)}" if rules.is_relative_to(home) else str(rules)
+        try:
+            found = gh_allows(rules.read_text(errors="replace"))
+        except (SyntaxError, ValueError, MemoryError, RecursionError) as error:
+            report("FAIL", "codex", shown, f"cannot be read as Codex rules (line {getattr(error, 'lineno', None)}): "
+                   "check by hand what it allows")
+            continue
+        for n, kind in found:
+            report("FAIL", "codex", f"{shown}:{n}", GH_RULE if kind == "allow" else UNREAD)
+
+
+def codex_rule_files(codex: Path, trusted: list[Path], home: Path) -> list[Path]:
+    """Every .rules file Codex can load: its own, and any in a .codex/rules folder inside a trusted
+    project, since Codex reads each one from the folder it starts in up to the project's root.
+    A root holding home is read at its top only: walking all of home would take minutes."""
+    folders = {codex / "rules"}
+    for root in trusted:
+        folders.add(root / ".codex/rules")
+        if root == home or root in home.parents:
+            continue
+        for folder, dirs, _ in os.walk(root):
+            dirs[:] = [d for d in dirs if d not in (".git", "node_modules")]
+            if folder.endswith("/.codex/rules"):
+                folders.add(Path(folder))
+    return sorted({file for folder in folders if folder.is_dir() for file in folder.glob("*.rules")})
+
+
+def gh_allows(text: str) -> list[tuple[int, str]]:
+    """(line, "allow") for each prefix_rule call that always allows `gh` or `gh api`, read as Codex
+    reads it (execpolicy/src/parser.rs): pattern and decision by position or name, "allow" when the
+    decision is left out, a list in the pattern being alternatives for that word. (line, "unread")
+    for a call, or a use of prefix_rule, whose values are not written out (a name, a loop, an
+    f-string, **), since Codex evaluates those and this check cannot."""
+    tree, found = ast.parse(text), []
+    called = {id(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id == "prefix_rule" and id(node) not in called:
+            found.append((node.lineno, "unread"))  # an alias: its calls are not read here
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "prefix_rule"):
+            continue
+        try:
+            if any(keyword.arg is None for keyword in node.keywords):
+                raise ValueError("** arguments")
+            given = dict(zip(("pattern", "decision"), node.args)) | {k.arg: k.value for k in node.keywords}
+            pattern = ast.literal_eval(given["pattern"])
+            decision = ast.literal_eval(given["decision"]) if "decision" in given else "allow"
+            words = [[w] if isinstance(w, str) else [a for a in w if isinstance(a, str)] for w in pattern]
+        except (KeyError, ValueError, TypeError, SyntaxError):
+            found.append((node.lineno, "unread"))
+            continue
+        if (decision == "allow" and words and any(os.path.basename(w) == "gh" for w in words[0])
+                and (len(words) == 1 or "api" in words[1])):
+            found.append((node.lineno, "allow"))
+    return found
+
+
+def models_run(keys: set, projects: Path, today: dt.date) -> set:
+    """The keys some transcript of the last MODEL_DAYS days ran on, newest first, stopping once all are seen."""
+    since = dt.datetime.combine(today - dt.timedelta(days=MODEL_DAYS), dt.time()).timestamp()
+    recent = []
+    for file in projects.rglob("*.jsonl") if projects.is_dir() else []:  # subagents' transcripts too
+        with contextlib.suppress(OSError):  # a link to a deleted transcript
+            if file.stat().st_mtime >= since:
+                recent.append((file.stat().st_mtime, file))
+    seen, needles = set(), {key: f'"model":"{key}"'.encode() for key in keys}
+    for _, file in sorted(recent, reverse=True):
+        try:
+            data = file.read_bytes()
+        except OSError:
+            continue
+        seen |= {key for key, needle in needles.items() if key not in seen and needle in data}
+        if seen == keys:
+            break
+    return seen
+
+
+def check_models(settings: Path, projects: Path, agents: Path, today: dt.date) -> None:
+    """A model setting must bind a model sessions run on, and agents inherit the session's model."""
+    keys = set(json.loads(settings.read_text()).get("modelSettings", {})) if settings.exists() else set()
+    keys -= set(listed(MODELS_OK_FILE))
+    for key in sorted(keys - models_run(keys, projects, today)):
+        report("FAIL", "models", f"settings.json modelSettings.{key}", f"no session in {MODEL_DAYS} days ran on {key}, "
+               f"so the setting binds nothing: key it to the id sessions run on (transcripts say \"model\"), or "
+               f"give the reason in {MODELS_OK_FILE.name}")
+    for agent in sorted(agents.glob("*.md")) if agents.is_dir() else []:
+        head = FRONTMATTER.match(agent.read_text(errors="replace"))
+        for line in head.group(1).splitlines() if head else []:
+            name, _, value = line.partition(":")
+            if name.strip() == "model" and value.strip().strip("'\"") not in ("", "inherit"):
+                report("FAIL", "models", f"agents/{agent.name}", f"pins model {value.strip()}: an agent inherits the "
+                       "session's model, or the pin goes stale (2026-12-02, cause 3b); remove the line")
+
+
+def notify(fails: list) -> None:
+    """Put the FAIL lines on the shell board: a critical notify-send waits there until opened."""
+    body = "\n".join(f"{kind} {where}: {message}"[:160] for _, kind, where, message in fails[:3])
+    more = f"\n... and {len(fails) - 3} more" if len(fails) > 3 else ""
+    try:
+        done = subprocess.run(["notify-send", "-u", "critical", f"rules-check: {len(fails)} FAIL",
+                               f"{body}{more}\nRun rules-check in a Claude session to see and fix them."], timeout=30)
+        if done.returncode != 0:
+            print(f"rules-check: could not notify: notify-send exited {done.returncode}", file=sys.stderr)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        print(f"rules-check: could not notify: {error}", file=sys.stderr)
+
+
+# What plant_codex_and_models() must find, exactly: every planted mess once at its level, no look-alike.
+SKILL_COPY = "a skill copy Codex reads goes stale (retired 2026-12-03, 6a): only links codex-skills-ok.txt lists belong here"
+EXACT = sorted([
+    ("FAIL", "codex", "failing-tool", "planted"),
+    ("FAIL", "codex", "silent-tool", "exit 3: boom"),
+    ("FAIL", "codex", "gone-tool", "missing: nothing proves Codex's copy is current"),
+    ("WARN", "codex", "no-agent-tools", "not installed: Codex's copies go unchecked"),
+    ("FAIL", "codex", "~/AGENTS.md", "exists: Claude Code loads it in every session started in ~ and Codex reads it; "
+                                     "Codex Desktop's import recreated it on 2026-11-10: delete it"),
+    ("FAIL", "codex", "~/.codex/hooks.json", "Codex's guards are managed in /etc/codex (codex-hooks): a copy here goes "
+                                             "stale and runs beside them; move it out"),
+    ("FAIL", "codex", "~/.codex/agents", "agent copies Codex reads go stale (retired 2026-12-03, 11a): remove it"),
+    ("FAIL", "codex", "~/.agents/skills/copied", SKILL_COPY),
+    ("FAIL", "codex", "~/.codex/skills/linked-elsewhere", SKILL_COPY),
+    ("FAIL", "codex", "~/.codex/config.toml", "[desktop] external-agent-import-sync-enabled is True: it copied Claude's "
+                                              "transcripts into Codex (2026-11-10); set it to false"),
+    *[("FAIL", "codex", f"~/.codex/rules/default.rules:{n}", GH_RULE) for n in (1, 2, 3, 4, 5, 6, 7)],
+    ("FAIL", "codex", "~/trusted/.codex/rules/repo.rules:1", GH_RULE),
+    ("FAIL", "codex", "~/trusted/apps/x/.codex/rules/nested.rules:1", GH_RULE),
+    *[("FAIL", "codex", f"~/.codex/rules/clever.rules:{n}", UNREAD) for n in (2, 3, 4, 5)],
+    ("FAIL", "codex", "~/trusted/.codex/rules/broken.rules", "cannot be read as Codex rules (line 1): check by hand "
+                                                             "what it allows"),
+    ("FAIL", "models", "settings.json modelSettings.model-unused", f"no session in {MODEL_DAYS} days ran on "
+     "model-unused, so the setting binds nothing: key it to the id sessions run on (transcripts say \"model\"), or "
+     "give the reason in models-ok.txt"),
+    ("FAIL", "models", "agents/pinned.md", "pins model sonnet: an agent inherits the session's model, or the pin goes "
+                                           "stale (2026-12-02, cause 3b); remove the line"),
+])
+
+
+def plant_codex_and_models(root: Path) -> None:
+    """Plant every codex and models violation beside a look-alike that must stay quiet."""
+    global MODELS_OK_FILE, CODEX_SKILLS_OK_FILE
+    home, clean, bare = root / "home", root / "clean-home", root / "no-codex-home"
+    for folder in (".codex/rules", ".codex/skills/.system", ".codex/agents", ".agents/skills/copied",
+                   "trusted/.codex/rules", "untrusted/.codex/rules"):
+        (home / folder).mkdir(parents=True)
+    (home / "AGENTS.md").write_text("planted\n")
+    (home / ".codex/hooks.json").write_text("{}\n")
+    CODEX_SKILLS_OK_FILE = root / "codex-skills-ok.txt"
+    CODEX_SKILLS_OK_FILE.write_text("/usr/share/the-os\tplanted: the OS's own skills\n")
+    os.symlink("/usr/share/the-os/skills/fine", home / ".agents/skills/os-link")
+    os.symlink("/usr/share/the-os-elsewhere/skill", home / ".codex/skills/linked-elsewhere")  # a prefix, not a folder
+    (home / ".codex/config.toml").write_text(
+        "[desktop]\nexternal-agent-import-sync-enabled = true\n\n"
+        f'[projects."{home / "trusted"}"]\ntrust_level = "trusted"\n\n'
+        f'[projects."{home / "untrusted"}"]\ntrust_level = "untrusted"\n')
+    # Seven spellings Codex reads as an allow for `gh api` (lines 1-7), then four it does not.
+    (home / ".codex/rules/default.rules").write_text(
+        'prefix_rule(pattern=["gh", "api"], decision="allow")\n'
+        'prefix_rule(pattern=["gh", "api", "graphql"], decision="allow")\n'
+        "prefix_rule(decision='allow', pattern=['gh', 'api'])\n"
+        'prefix_rule(pattern=["/usr/bin/gh", "api"])\n'
+        'prefix_rule(["gh", ["api", "pr"]], "allow")\n'
+        'prefix_rule(pattern=["gh"], decision="allow")\n'
+        'prefix_rule(\n    pattern=["gh", "api"],\n    decision="allow",\n)\n'
+        'prefix_rule(pattern=["gh", "pr", "view"], decision="allow")\n'
+        'prefix_rule(pattern=["gh", "api"], decision="prompt")\n'
+        'prefix_rule(pattern=["ghx", "api"], decision="allow")\n'
+        'prefix_rule(pattern=[["git", "gh"], "status"], decision="allow")\n')
+    (home / "trusted/.codex/rules/repo.rules").write_text('prefix_rule(pattern=["gh", "api"])\n')
+    (home / "trusted/.codex/rules/broken.rules").write_text('prefix_rule(pattern=["gh", "api"\n')
+    (home / "untrusted/.codex/rules/repo.rules").write_text('prefix_rule(pattern=["gh", "api"])\n')
+    # Starlark Codex evaluates and this check cannot: a name, a non-string word, an alias, a ** call.
+    (home / ".codex/rules/clever.rules").write_text(
+        'GH = "gh"\nprefix_rule(pattern=[GH, "api"], decision="allow")\nprefix_rule(pattern=["sleep", 5])\n'
+        'allow = prefix_rule\nprefix_rule(["gh", "pr", "view"], **OPTIONS)\n')
+    for folder in ("trusted/apps/x/.codex/rules", "trusted/node_modules/pkg/.codex/rules"):
+        (home / folder).mkdir(parents=True)
+        (home / folder / "nested.rules").write_text('prefix_rule(pattern=["gh", "api"])\n')  # node_modules: pruned
+    failing, silent, passing = root / "failing-tool", root / "silent-tool", root / "passing-tool"
+    failing.write_text("#!/bin/sh\necho 'failing-tool: planted' >&2\necho 'failing-tool: how to fix it:' >&2\nexit 1\n")
+    silent.write_text("#!/bin/sh\necho boom >&2\nexit 3\n")
+    passing.write_text("#!/bin/sh\nexit 0\n")
+    for tool in (failing, silent, passing):
+        tool.chmod(0o755)
+    check_codex(home, failing, passing)
+    (clean / ".codex").mkdir(parents=True)
+    (clean / ".codex/config.toml").write_text("[desktop]\nexternal-agent-import-sync-enabled = false\n")
+    check_codex(clean, passing, passing)
+    check_codex(clean, silent, passing)  # a failure with no line of its own still shows
+    check_codex(clean, root / "gone-tool", passing)  # a missing tool: FAIL
+    check_codex(clean, root / "no-agent-tools" / "codex-rules", failing)  # no agent-tools at all: one WARN
+    bare.mkdir()
+    check_codex(bare, failing, failing)  # no ~/.codex: not checked at all
+    settings, projects, agents = root / "settings.json", root / "transcripts", root / "agents"
+    settings.write_text(json.dumps({"modelSettings": {"model-used": {}, "model-unused": {}, "model-listed": {},
+                                                      "model-by-subagent": {}}}))
+    (projects / "p/session/subagents").mkdir(parents=True)
+    (projects / "p/now.jsonl").write_text('{"message":{"model":"model-used"}}\n')
+    (projects / "p/session/subagents/agent.jsonl").write_text('{"message":{"model":"model-by-subagent"}}\n')
+    old = projects / "p/old.jsonl"
+    old.write_text('{"message":{"model":"model-unused"}}\n')
+    os.utime(old, (0, 0))  # older than MODEL_DAYS: does not count
+    os.symlink(projects / "p/gone.jsonl", projects / "p/dangling.jsonl")
+    agents.mkdir()
+    (agents / "pinned.md").write_text("---\nname: pinned\nmodel: sonnet\n---\nbody\n")
+    (agents / "inherits.md").write_text("---\nname: inherits\nmodel: inherit\n---\nbody\n")
+    (agents / "quoted.md").write_text('---\nname: quoted\nmodel: "inherit"\n---\nbody\n')
+    (agents / "mentions.md").write_text("---\nname: mentions\n---\nmodel: sonnet, as text only\n")
+    MODELS_OK_FILE = root / "models-ok.txt"
+    MODELS_OK_FILE.write_text("model-listed\tplanted reason\n")
+    check_models(settings, projects, agents, dt.date.today())
+
+
 def selftest() -> int:
     """Each FAIL class must fire on a planted violation and stay quiet on its look-alike."""
-    global OK_FILE, COMPLY, SIZE_FILE
-    saved = OK_FILE, COMPLY, SIZE_FILE
+    global OK_FILE, COMPLY, SIZE_FILE, MODELS_OK_FILE, CODEX_SKILLS_OK_FILE
+    saved = OK_FILE, COMPLY, SIZE_FILE, MODELS_OK_FILE, CODEX_SKILLS_OK_FILE
     # Each pair reads one side wrong, so every shape on that side is one finding (the oracle pair: none).
     pairs = {("deny_all.py", "deaf.py"): len(PARITY) + len(PARITY_MENTIONS), ("oracle_guard.py", "oracle_gate.py"): 0,
              ("oracle_guard.py", "deaf.py"): len(PARITY), ("oracle_guard.py", "gate_all.py"): len(PARITY_MENTIONS),
@@ -565,6 +859,7 @@ def selftest() -> int:
                     SIZE_FILE.write_text(json.dumps(content))
                 check_size(root / "CLAUDE.md")
             check_hooks()
+            plant_codex_and_models(root)
             check_parsers(root / "guard.py", root / "target.py", parity=False)  # `watch` missing: one finding
             check_parsers(root / "guard.py", root / "twin.py", parity=False)  # the same tables: quiet
             check_parsers(root / "guard.py", root / "lacking.py", parity=False)  # a table absent: one finding
@@ -579,8 +874,11 @@ def selftest() -> int:
                 counts.append(len(findings) - start)
             del findings[before:]
         finally:
-            OK_FILE, COMPLY, SIZE_FILE = saved
-        got = [(kind, message.replace(cite, "~BOX")) for level, kind, _, message in findings if level == "FAIL"]
+            OK_FILE, COMPLY, SIZE_FILE, MODELS_OK_FILE, CODEX_SKILLS_OK_FILE = saved
+        exact = sorted((level, kind, where.replace(str(root / "home"), "~"), message)
+                       for level, kind, where, message in findings if kind in ("codex", "models"))
+        got = [(kind, message.replace(cite, "~BOX")) for level, kind, _, message in findings
+               if level == "FAIL" and kind not in ("codex", "models")]
         size_warns = [(where, message) for level, kind, where, message in findings if level == "WARN" and kind == "size"]
     want = [
         ("dead-path", "~BOX/never-existed.md"),
@@ -623,6 +921,10 @@ def selftest() -> int:
     if len(hooks) != 1:
         print(f"FAIL  hooks: a stale pin gave {len(hooks)} findings, want 1")
         bad += 1
+    for item in sorted(set(exact) | set(EXACT)):
+        if exact.count(item) != EXACT.count(item):
+            print(f"FAIL  {item[1]} {item[0]}: {item[2]}: found {exact.count(item)} times, want {EXACT.count(item)}: {item[3]}")
+            bad += 1
     for (guard, gate), want_count, count in zip(pairs, pairs.values(), counts):
         if count != want_count:
             print(f"FAIL  parsers: the corpus gave {count} findings on {guard} + {gate}, want {want_count}")
@@ -631,14 +933,7 @@ def selftest() -> int:
     return 1 if bad else 0
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser(prog="rules-check", description=__doc__.split("\n\n")[0])
-    ap.add_argument("--root", type=Path, default=CLAUDE, help="folder holding CLAUDE.md and the home memory")
-    ap.add_argument("--selftest", action="store_true", help="prove every FAIL class still fires")
-    args = ap.parse_args()
-    if args.selftest:
-        sys.exit(selftest())
-    root = args.root.expanduser()
+def check_all(root: Path) -> None:
     claude_md, memory = root / "CLAUDE.md", root / MEMORY_REL
     today = dt.date.today()
 
@@ -652,12 +947,32 @@ def main() -> None:
     check_ledger(today)
     check_measured(claude_md, today)
     check_vendored()
+    check_codex()
+    check_models(CLAUDE / "settings.json", CLAUDE / "projects", AGENTS, today)
 
-    for level, kind, where, message in sorted(findings, key=lambda f: (f[0] != "FAIL", f[1], f[2])):
+
+def main() -> None:
+    ap = argparse.ArgumentParser(prog="rules-check", description=__doc__.split("\n\n")[0])
+    ap.add_argument("--root", type=Path, default=CLAUDE, help="folder holding CLAUDE.md and the home memory")
+    ap.add_argument("--selftest", action="store_true", help="prove every FAIL class still fires")
+    ap.add_argument("--notify", action="store_true", help="also put a FAIL on the shell board (the daily timer)")
+    args = ap.parse_args()
+    if args.selftest:
+        sys.exit(selftest())
+    try:
+        check_all(args.root.expanduser())
+    except (Exception, SystemExit) as error:  # the daily timer must not fail silently: a crash goes on the board too
+        if args.notify:
+            text = str(error) if isinstance(error, SystemExit) else f"{type(error).__name__}: {error}"
+            notify([("FAIL", "crashed", "rules-check", text)])
+        raise
+    ordered = sorted(findings, key=lambda f: (f[0] != "FAIL", f[1], f[2]))
+    for level, kind, where, message in ordered:
         print(f"{level}  {kind:<12} {where}: {message}")
-    fails = sum(1 for f in findings if f[0] == "FAIL")
-    warns = len(findings) - fails
-    print(f"rules-check: {fails} FAIL, {warns} WARN")
+    fails = [f for f in ordered if f[0] == "FAIL"]
+    print(f"rules-check: {len(fails)} FAIL, {len(findings) - len(fails)} WARN")
+    if args.notify and fails:
+        notify(fails)
     sys.exit(1 if fails else 0)
 
 

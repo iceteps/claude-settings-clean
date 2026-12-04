@@ -58,6 +58,7 @@ corrections --selftest      # the miner's patterns against known messages
 rules-check                 # drift between the rules and their copies (run at every close)
 rules-check --root DIR      # the same against a snapshot
 rules-check --selftest      # every FAIL class still fires, and its look-alike stays quiet
+rules-check --notify        # also put a FAIL on the shell board (the daily timer runs this)
 ```
 
 Run `comply selftest` after editing a spec, the hook or `comply.py`, and
@@ -143,7 +144,9 @@ session:
 The rules live in several copies that drift apart unnoticed: CLAUDE.md, the memory index and
 its files, the Codex rules, the ledger, skill tables, hook pins. A copy that disagrees with the
 rule misleads the next session that trusts it. `rules-check` turns each disagreement found in
-the 2026-12-02 rules review into a line, and the closing checklist runs it at every close.
+the 2026-12-02 rules review into a line. The closing checklist runs it at every close, and the
+`rules-check.timer` user unit runs it daily with `--notify`, so a FAIL reaches the shell board
+(`notify-send -u critical`) even when no session closes properly (owner 3a, 2026-12-04).
 
 | Level | Class | Finds |
 |---|---|---|
@@ -153,6 +156,8 @@ the 2026-12-02 rules review into a line, and the closing checklist runs it at ev
 | FAIL | memory-index | a MEMORY.md line that is not a pointer, a dead pointer, or an unlisted memory file |
 | FAIL | parsers | the commit gate (`hooks/commit_target.py`) and the launch guard (`hooks/agent-launch-guard.py`) read shell text by different tables or different `option()` / `handed_texts()` code, or either one misses a shape of its PARITY corpus (with `codex exec` and `claude -p` both) or fires on one of its mentions; a table, function or file missing, or a hook that does not parse, is a FAIL too |
 | FAIL | size | CLAUDE.md is larger than the size the owner last approved (`local/claude-md-size.json`, in bytes): merge or drop a rule to make room, or record the size the owner approves; a record that is unreadable or has no `why`, or none where `local/` exists, is a FAIL too |
+| FAIL | codex | Codex can make a mess again: `codex-rules --check` or `codex-hooks --check` fails (a stale rules copy, Codex's managed hooks in `/etc/codex` missing, stale or writable by you), `~/AGENTS.md` exists, `~/.codex/hooks.json` or `~/.codex/agents` is back, an entry in `~/.agents/skills` or `~/.codex/skills` other than a link into a folder `local/codex-skills-ok.txt` lists (the OS's own skills) or Codex's `.system`, Codex Desktop's import sync not set to false, or a rule in `~/.codex/rules` or in a `.codex/rules` folder anywhere in a trusted project (`.git` and `node_modules` skipped) that always allows `gh` or `gh api`, read as Codex reads it (any argument order, a left-out decision, `/usr/bin/gh`, alternatives); a rule whose values are not written out (a name, a loop, an f-string, `**`) is a FAIL to check by hand. Skipped where `~/.codex` does not exist; one WARN where agent-tools is not installed (the public clone) |
+| FAIL | models | a `modelSettings` key no session or subagent ran on in 30 days, so it binds nothing (unless `local/models-ok.txt` gives the reason), or an agent in `~/.claude/agents` that pins a model instead of inheriting the session's |
 | WARN | ledger-open | a decisions.md line still queued, pending or "not run yet" after 7 days |
 | WARN | measured | CLAUDE.md or the default model/effort changed since the last comply run; corrections unreviewed for 14 days |
 | WARN | vendored | a global file another repo keeps byte-identical has changed |
@@ -243,6 +248,9 @@ there and fails closed.
 | `~/.claude/skills/rule-loop/local/rules-check-ok.txt` | dead-path findings that are right, each with its reason |
 | `~/.claude/skills/rule-loop/local/vendored.json` | global files another repo keeps byte-identical, with their hashes |
 | `~/.claude/skills/rule-loop/local/claude-md-size.json` | the CLAUDE.md size in bytes the owner approved (`size`) |
+| `~/.claude/skills/rule-loop/local/models-ok.txt` | modelSettings keys kept although no session runs them, each with its reason (`models`) |
+| `~/.claude/skills/rule-loop/local/codex-skills-ok.txt` | folders the skill links in Codex's folders may point into, each with its reason (`codex`) |
+| `~/.config/systemd/user/rules-check.timer`, `rules-check.service` | the daily `rules-check --notify` |
 | `~/.claude/bin/corrections`, `~/.claude/bin/comply`, `~/.claude/bin/rules-check` | wrappers |
 | `~/.claude/state/rule-loop/corrections-*.md` | correction reports |
 | `~/.claude/state/rule-loop/corrections-seen.json` | reviewed corrections |

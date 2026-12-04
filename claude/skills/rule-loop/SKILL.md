@@ -51,8 +51,9 @@ accepted, `corrections --ack` marks the report as reviewed.
 
 A correction that shows a COPY of a rule disagreeing with the rule (a memory, a ledger line,
 a skill table, a hook pin, a dead cited path) is a class for `rules-check`, which the closing
-checklist runs: extend it, then prove it with `rules-check --selftest`. `comply audit` alone
-says whether every user hook is reviewed or stands down.
+checklist runs and a daily timer runs with `--notify` (a FAIL goes on the shell board): extend
+it, then prove it with `rules-check --selftest`. `comply audit` alone says whether every user
+hook is reviewed or stands down.
 
 ## 3. Write a spec
 
