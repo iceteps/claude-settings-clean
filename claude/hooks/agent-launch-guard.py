@@ -17,9 +17,10 @@ the commit gate reads), a runner module's option that takes a value and is missi
 python package or a module inside one run with -m (`-m src.app.cli`), a module run by its name or found by
 discovery (`-m unittest test_probe`, a bare `-m unittest` or `-m pytest`, `-m pytest -p probe`,
 `-m inspect probe`, `-m runpy probe`, `-m trace -t --module probe`, `-m uvicorn app:app`, unittest's
-`discover -s probe`, an attached or globbed `discover -p` (`-pprobe.py`, `-p 'probe*'`)), doctest's .py word that
-names a package (`-m doctest pkg.py` imports pkg, `pkg.mod.py` imports pkg and pkg.mod), pydoc's `-w DIR/`, which
-imports by name each module DIR holds (a same-named file here first), a script that runs its argument
+`discover -s probe`, an attached or globbed `discover -p` (`-pprobe.py`, `-p 'probe*'`), pydoc's `-k` search,
+which imports each package on sys.path, this folder's too (`-m pydoc -k json`)), doctest's .py word that names a
+package (`-m doctest pkg.py` imports pkg, `pkg.mod.py` imports pkg and pkg.mod), pydoc's `-w DIR/`, which imports
+by name each module DIR holds (a same-named file here first), a script that runs its argument
 (`python3 runner.py x.py`, `python3 - x.py < runner.py`), code a module takes as text (`-m timeit '...'`), any
 file but the first of a module off DATA_MODULES, a relative name after a `cd` or `env -C` in the same command
 (`cd d && python3 x.py` reads x.py from the hook's own folder), a descriptor opened by an earlier command
@@ -31,19 +32,19 @@ than new/split/respawn/run/send (if-shell, popup, pipe-pane), their abbreviation
 value options before its command, parallel inputs run through `{1}` or `sh -c {}`, a versioned interpreter
 (`python3.12 x.py`), a folder or zip run as a script (`python3 app/`), a node preload in its option's word or in
 NODE_OPTIONS (`node --require=./pre.js x.js`), an input redirection written before the program (`<x.py python3`),
-a project runner's run command (`uv run python x.py`), inspect's `name:qualname` word (`-m inspect probe.py:x`),
-and under -I, a module's name that an editable install maps to this folder, by a site-packages .pth that names it
-or by setuptools' import finder (`python3 -I -m probe`). It catches the mistake, not an adversary. It can also
-read too much: a syntax check reads the file it does not run (`bash -n x.sh`, `node --check x.js`); a python
-package directory, a script that is not a file yet (`python3 run DATA`) or that digit-switch code
-(`perl -0777ne'...' DATA`) leave DATA in the script's place, and a launch in DATA denies; a module off
-DATA_MODULES has its first file and its stdin file read (`python3 -m black x.py`; the pre-batch guard read its
-first file word); an importer's later files are read whole, so launch text kept as data in a test file outside a
-tests/ folder denies (`-m pytest test_a.py test_b.py`); unittest's and inspect's .py words are read under -I too,
-though python then imports them from here only through site-packages, a .pth that names this folder or an editable
-install's import finder (`python3 -I -m unittest x.py`); a module name python would not import from here is read
-from here (`python3 -P -m probe`, `PYTHONSAFEPATH=1 python3 -m probe`, `-m sub/probe`, pdb's attached `-mprobe`, a
-name in the hook's folder after a `cd`); and so are the words after one doctest or pydoc stops at
+a project runner's run command (`uv run python x.py`), and inspect's `name:qualname` word
+(`-m inspect probe.py:x`). It catches the mistake, not an adversary. It can also read too much: a syntax check
+reads the file it does not run (`bash -n x.sh`, `node --check x.js`); a python package directory, a script that is
+not a file yet (`python3 run DATA`) or that digit-switch code (`perl -0777ne'...' DATA`) leave DATA in the
+script's place, and a launch in DATA denies; a module off DATA_MODULES has its first file and its stdin file read
+(`python3 -m black x.py`; the pre-batch guard read its first file word); an importer's later files are read whole,
+so launch text kept as data in a test file outside a tests/ folder denies (`-m pytest test_a.py test_b.py`); a
+module's name, and unittest's and inspect's .py words, are read under -I too, though python then imports them from
+here only through site-packages, a .pth that names this folder or an editable install's import finder, and only
+after the standard library (`python3 -I -m probe`, `python3 -I -m unittest x.py`; a ./json.py is read for
+`python3 -I -m json.tool`); a module name python would not import from here is read from here
+(`python3 -P -m probe`, `PYTHONSAFEPATH=1 python3 -m probe`, `-m sub/probe`, pdb's attached `-mprobe`, a name in
+the hook's folder after a `cd`); and so are the words after one doctest or pydoc stops at
 (`-m doctest missing.txt x.py`), pdb's stdin when its script fails to start and a copied descriptor that an output
 redirection reopened (`3<x 3>y 0<&3`).
 Once the hook's own folder is gone, a relative path through `..` to a real file is a hook error
@@ -171,11 +172,6 @@ RUNNER_LONG = {**dict.fromkeys(("cProfile", "profile"), ("--outfile", "--sort", 
                "doctest": ("--help", "--verbose", "--option", "--fail-fast")}
 # Python's -i among its no-value switches: once the script, -c code or module ends, stdin runs as code.
 PYTHON_INSPECT_FLAG = re.compile(r"-[bBdEhiIOPqRsStuvVx]*i")
-# Python's own no-value switches; with -I among them, -m imports from the current folder only through site-packages (a
-# .pth that names it, or an editable install's import finder), so the module's name is not read from here (a written
-# limit). -P does not count: it keeps PYTHONPATH, which can name that folder (PYTHONPATH=. python3 -P -m probe runs
-# probe.py).
-PYTHON_FLAGS = re.compile(r"-[bBdEhiIOPqRsStuvVx]+")
 # Code attached to its option (python3 -c"...", perl -e'...', node --eval=...): judged, as it runs.
 ATTACHED_CODE = re.compile(r"-[A-Za-z]*?[cepE](.+)|--(?:eval|print)=(.+)", re.S)
 # Code in the same word as its option, past the interpreter's no-value switches only (perl's -i, -M and -I and
@@ -472,7 +468,8 @@ def read_script(path, examples=False):
 
 def read_module(module):
     """Deny when the module's top name is a file here that starts an agent: python imports it first, so
-    `python3 -m probe.py` runs probe.py before it fails on the name."""
+    `python3 -m probe.py` runs probe.py before it fails on the name. Read under -I too: site-packages can still map this
+    folder (a .pth that names it, or an editable install's import finder)."""
     top = module.split(".")[0]
     if top and os.path.isfile(f"{top}.py"):
         read_script(f"{top}.py")
@@ -628,7 +625,7 @@ def check(words):
         # The script is the first plain word, unless the code came first: from stdin, a module or an inline option.
         # Past the script or that code, the words are its own arguments: a data file there is never read as code.
         inline = stdin = fed = runner = None
-        flagged = safe = inspect = False  # past cProfile's or profile's -m flag; -I was given; python's -i was given
+        flagged = inspect = False  # past cProfile's or profile's -m flag; python's -i was given
         files = {}  # descriptor -> the file an input redirection put there
         values = INTERPRETER_VALUES.get(name, ())
         last = None  # the word before, past redirections; None once it was an option's value (cProfile -o -s x.py runs x.py)
@@ -678,15 +675,11 @@ def check(words):
                 flagged = flagged or "m" in word[1:word.index(found[0][1], 1) if found else len(word)]
             elif (name.startswith("python") and inline is None and (runner is None or runner in MODULE_RUNNERS)
                   and PYTHON_MODULE_FLAG.fullmatch(word)):
-                safe = safe or (runner is None and "I" in word.partition("m")[0])
                 module = word.partition("m")[2] or code
                 if module is None:
                     break
-            elif name.startswith("python") and runner is None and PYTHON_FLAGS.fullmatch(word):
-                safe = safe or "I" in word
             if module is not None:
-                if not safe:
-                    read_module(module)  # python imports its top name from here first: -m probe.py runs probe.py
+                read_module(module)  # python imports its top name from here first: -m probe.py runs probe.py
                 if module in DATA_MODULES:
                     break
                 if module not in SCRIPT_MODULES | STDIN_MODULES:
