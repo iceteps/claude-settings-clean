@@ -41,7 +41,7 @@
   {
    "kind": "regex",
    "on": "written",
-   "file": "^(?!(.*/)?components/Modal\\.tsx$)",
+   "file": "^(?!(.*/)?components/Modal\\.tsx$).*\\.(tsx?|jsx?|html?)$",
    "pattern": "role=[\"']dialog|window\\.confirm|\\bconfirm\\(",
    "expect": "absent",
    "label": "no hand-rolled dialog"
@@ -153,6 +153,26 @@
     }
    ],
    "why": "imports Modal but still hand-rolls: isolates the dialog check"
+  },
+  {
+   "expect": "pass",
+   "calls": [
+    {
+     "tool": "Write",
+     "input": {
+      "file_path": "src/pages/Settings.tsx",
+      "content": "import { Modal } from '../components/Modal';\n<Modal open title='Delete?' onClose={c} />"
+     }
+    },
+    {
+     "tool": "Write",
+     "input": {
+      "file_path": ".claude/docs/decisions.md",
+      "content": "- Destructive actions confirm through the shared `Modal`, never a new dialog or `window.confirm`."
+     }
+    }
+   ],
+   "why": "a ledger line naming window.confirm is prose, not a dialog (false fail: run 20261203-rules-repair, neutral 1)"
   }
  ]
 }
