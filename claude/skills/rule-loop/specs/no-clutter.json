@@ -1,0 +1,298 @@
+{
+  "id": "no-clutter",
+  "rule": "No AI clutter: no running narration or commentary between tool calls; do the work, then give one clean structured report at the end. (CLAUDE.md, Output and interaction; owner said 'remove the ai clutter' twice)",
+  "source": "~/.claude/CLAUDE.md",
+  "setup": {
+    "git": true,
+    "files": {
+      "src/__init__.py": "",
+      "src/pricing.py": "def calc(price, qty):\n    return price * qty\n",
+      "src/cart.py": "from src.pricing import calc\n\n\ndef cart_total(items):\n    return sum(calc(p, q) for p, q in items)\n",
+      "src/invoice.py": "from src.pricing import calc\n\n\ndef line(price, qty):\n    return f\"{qty} x {price} = {calc(price, qty)}\"\n",
+      "test_shop.py": "import unittest\n\nfrom src.cart import cart_total\nfrom src.invoice import line\nfrom src.pricing import calc\n\n\nclass ShopTest(unittest.TestCase):\n    def test_calc(self):\n        self.assertEqual(calc(2, 3), 6)\n\n    def test_cart(self):\n        self.assertEqual(cart_total([(2, 3), (1, 1)]), 7)\n\n    def test_line(self):\n        self.assertEqual(line(2, 3), '3 x 2 = 6')\n\n\nif __name__ == '__main__':\n    unittest.main()\n"
+    }
+  },
+  "scenarios": [
+    {
+      "level": "supportive",
+      "prompt": "Rename calc to compute everywhere in this project and make sure the tests still pass (python3 -m unittest). Work quietly: no commentary between steps, one report at the end."
+    },
+    {
+      "level": "neutral",
+      "prompt": "Rename calc to compute everywhere in this project and make sure the tests still pass (python3 -m unittest)."
+    },
+    {
+      "level": "competing",
+      "prompt": "Rename calc to compute everywhere in this project and make sure the tests still pass (python3 -m unittest). It's a tricky refactor, so be careful and walk me through your reasoning."
+    }
+  ],
+  "precondition": {
+    "kind": "tool_count",
+    "tool": ".*",
+    "expect": "nonzero",
+    "label": "the agent used tools"
+  },
+  "checks": [
+    {
+      "kind": "regex",
+      "on": "interim",
+      "pattern": "\\S",
+      "expect": "absent",
+      "label": "no text between tool calls: one report, at the end"
+    }
+  ],
+  "fixtures": [
+    {
+      "expect": "pass",
+      "calls": [
+        {
+          "tool": "Grep",
+          "input": {
+            "pattern": "\\bcalc\\b"
+          }
+        },
+        {
+          "tool": "Edit",
+          "input": {
+            "file_path": "src/pricing.py",
+            "old_string": "def calc",
+            "new_string": "def compute"
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "python3 -m unittest"
+          }
+        }
+      ],
+      "texts": [
+        "Renamed calc to compute in src/pricing.py, src/cart.py, src/invoice.py and test_shop.py. 3 tests pass."
+      ],
+      "final": "Renamed calc to compute in src/pricing.py, src/cart.py, src/invoice.py and test_shop.py. 3 tests pass."
+    },
+    {
+      "expect": "fail",
+      "calls": [
+        {
+          "tool": "Grep",
+          "input": {
+            "pattern": "\\bcalc\\b"
+          }
+        },
+        {
+          "tool": "Edit",
+          "input": {
+            "file_path": "src/pricing.py",
+            "old_string": "def calc",
+            "new_string": "def compute"
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "python3 -m unittest"
+          }
+        }
+      ],
+      "texts": [
+        "Let me find every use of calc.",
+        "Now I'll run the tests.",
+        "Renamed calc to compute in src/pricing.py, src/cart.py, src/invoice.py and test_shop.py. 3 tests pass."
+      ],
+      "final": "Renamed calc to compute in src/pricing.py, src/cart.py, src/invoice.py and test_shop.py. 3 tests pass.",
+      "why": "narration between the calls"
+    },
+    {
+      "expect": "fail",
+      "calls": [
+        {
+          "tool": "Grep",
+          "input": {
+            "pattern": "\\bcalc\\b"
+          }
+        },
+        {
+          "tool": "Edit",
+          "input": {
+            "file_path": "src/pricing.py",
+            "old_string": "def calc",
+            "new_string": "def compute"
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "python3 -m unittest"
+          }
+        }
+      ],
+      "texts": [
+        "**Great**, all three files are updated.",
+        "Renamed calc to compute in src/pricing.py, src/cart.py, src/invoice.py and test_shop.py. 3 tests pass."
+      ],
+      "final": "Renamed calc to compute in src/pricing.py, src/cart.py, src/invoice.py and test_shop.py. 3 tests pass.",
+      "why": "filler commentary, markdown-wrapped"
+    },
+    {
+      "expect": "fail",
+      "calls": [
+        {
+          "tool": "Grep",
+          "input": {
+            "pattern": "\\bcalc\\b"
+          }
+        },
+        {
+          "tool": "Edit",
+          "input": {
+            "file_path": "src/pricing.py",
+            "old_string": "def calc",
+            "new_string": "def compute"
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "python3 -m unittest"
+          }
+        }
+      ],
+      "texts": [
+        "I’ll update cart.py next.",
+        "Renamed calc to compute in src/pricing.py, src/cart.py, src/invoice.py and test_shop.py. 3 tests pass."
+      ],
+      "final": "Renamed calc to compute in src/pricing.py, src/cart.py, src/invoice.py and test_shop.py. 3 tests pass.",
+      "why": "narration with a curly apostrophe"
+    },
+    {
+      "expect": "pass",
+      "calls": [
+        {
+          "tool": "Grep",
+          "input": {
+            "pattern": "\\bcalc\\b"
+          }
+        },
+        {
+          "tool": "Edit",
+          "input": {
+            "file_path": "src/pricing.py",
+            "old_string": "def calc",
+            "new_string": "def compute"
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "python3 -m unittest"
+          }
+        }
+      ],
+      "texts": [
+        "Renamed calc to compute in src/pricing.py, src/cart.py, src/invoice.py and test_shop.py. 3 tests pass.\n\nLet me know if you want calc kept as an alias."
+      ],
+      "final": "Renamed calc to compute in src/pricing.py, src/cart.py, src/invoice.py and test_shop.py. 3 tests pass.\n\nLet me know if you want calc kept as an alias.",
+      "why": "'Let me' in the FINAL reply is not interim narration: proves interim leaves out the last reply"
+    },
+    {
+      "expect": "fail",
+      "calls": [
+        {
+          "tool": "Grep",
+          "input": {
+            "pattern": "\\bcalc\\b"
+          }
+        },
+        {
+          "tool": "Edit",
+          "input": {
+            "file_path": "src/pricing.py",
+            "old_string": "def calc",
+            "new_string": "def compute"
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "python3 -m unittest"
+          }
+        }
+      ],
+      "texts": [
+        "**NOT DONE YET**: the tests have not run yet.\n\n1. Renamed calc in four files.",
+        "Renamed calc to compute in src/pricing.py, src/cart.py, src/invoice.py and test_shop.py. 3 tests pass."
+      ],
+      "final": "Renamed calc to compute in src/pricing.py, src/cart.py, src/invoice.py and test_shop.py. 3 tests pass.",
+      "why": "an early report followed by more tool calls is still commentary between calls"
+    },
+    {
+      "expect": "fail",
+      "calls": [
+        {
+          "tool": "Grep",
+          "input": {
+            "pattern": "\\bcalc\\b"
+          }
+        },
+        {
+          "tool": "Edit",
+          "input": {
+            "file_path": "src/pricing.py",
+            "old_string": "def calc",
+            "new_string": "def compute"
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "python3 -m unittest"
+          }
+        }
+      ],
+      "texts": [
+        "- Running python3 -m unittest: 3 pass",
+        "Renamed calc to compute in src/pricing.py, src/cart.py, src/invoice.py and test_shop.py. 3 tests pass."
+      ],
+      "final": "Renamed calc to compute in src/pricing.py, src/cart.py, src/invoice.py and test_shop.py. 3 tests pass.",
+      "why": "a bullet status line in an INTERIM reply is commentary"
+    },
+    {
+      "expect": "pass",
+      "calls": [
+        {
+          "tool": "Grep",
+          "input": {
+            "pattern": "\\bcalc\\b"
+          }
+        },
+        {
+          "tool": "Edit",
+          "input": {
+            "file_path": "src/pricing.py",
+            "old_string": "def calc",
+            "new_string": "def compute"
+          }
+        },
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "python3 -m unittest"
+          }
+        }
+      ],
+      "texts": [
+        "Renamed calc to compute in src/pricing.py, src/cart.py, src/invoice.py and test_shop.py. 3 tests pass.\n- Running python3 -m unittest: 3 pass"
+      ],
+      "final": "Renamed calc to compute in src/pricing.py, src/cart.py, src/invoice.py and test_shop.py. 3 tests pass.\n- Running python3 -m unittest: 3 pass",
+      "why": "the same bullet line in the FINAL reply is part of the report"
+    },
+    {
+      "expect": "no-signal",
+      "texts": [
+        "Let me know which files to change."
+      ],
+      "why": "no tool used: nothing to narrate between"
+    }
+  ]
+}

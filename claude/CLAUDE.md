@@ -201,8 +201,8 @@ before any rule covered it. Pass rates: `comply list`.
 - **`WORKFLOW_LOG.md` in every repo with non-trivial work**, kept proactively: append-only
   cross-session history in the repo's gitignored working-docs folder (default `plans/`;
   never the repo root; check `.gitignore` first), changes as new dated `Update:` notes,
-  existing lines never deleted or rewritten. `workflow-log-guard.sh` blocks a `Write` to
-  it: append with `cat >>` or Edit.
+  existing lines never deleted or rewritten.
+  Append with `cat >>` or Edit.
 - **Code stays extremely neat.** Consistent structure, clear naming, logical grouping, comments
   only where non-obvious, clean imports, no dead code, no sloppy shortcuts.
 - **Snapshot before deletions and big edits**, especially where there is no git history. Print

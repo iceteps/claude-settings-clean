@@ -28,6 +28,13 @@ not a feeling. FAIL classes are calibrated to zero false positives; WARN classes
   FAIL models        a modelSettings key no session ran on in 30 days, so its setting binds
                      nothing (2026-12-02, cause 6), unless models-ok.txt gives the reason; or an
                      agent file pins a model instead of inheriting the session's (cause 3b)
+  FAIL clean-clone   the public clone would not build from what the hourly sync publishes now
+                     (2026-12-05: four clone failures in six weeks, each seen only by the hourly
+                     timer after the session that caused it had ended): claude-settings-sync
+                     --stage mirrors ~/.claude and ~/.codex into a temp copy of the private repo
+                     and that copy's clean/build-clean leak or reference gate fails; a missing
+                     repo, sync or build-clean, or a stage that fails, is a FAIL too (a missing
+                     repo is a WARN where there is no local/, as in the public clone)
   WARN ledger-open   a decisions.md line still queued / pending / "not run yet" after 7 days
                      (strike the word through with the outcome once it is settled)
   WARN measured      the rules or the default model/effort changed since the last comply run,
@@ -37,6 +44,7 @@ not a feeling. FAIL classes are calibrated to zero false positives; WARN classes
                      started in ~ (the /skills menu saves there; 2026-12-03)
   WARN size          CLAUDE.md is smaller than the approved size (lower the record, or the
                      room gets refilled unasked), or there is no local/ to hold a record
+  WARN clean-clone   build-clean reports a clean rule that matched nothing: stale, a leak in waiting
 
 Struck text (~~...~~, which may wrap lines but not cross a blank one) is history: skipped.
 Machine-specific data lives in ../local/ (never shared in the public clone):
@@ -65,6 +73,8 @@ import hashlib
 import json
 import os
 import re
+import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -91,6 +101,8 @@ GUARD = CLAUDE / "hooks/agent-launch-guard.py"
 CODEX_RULES = CLAUDE / "skills/agent-tools/codex-rules"
 CODEX_HOOKS = CLAUDE / "skills/agent-tools/codex-hooks"
 COMMIT_TARGET = CLAUDE / "hooks/commit_target.py"
+# The private backup repo the public clone is derived from; claude-settings-sync reads the same variable.
+SETTINGS_REPO = Path(os.environ.get("CLAUDE_SETTINGS_REPO") or HOME / "Projects/claude-settings")
 # The tables both hooks read shell text by. The guard's WRAPPERS also hold the shell keywords that
 # commit_target.py keeps in KEYWORDS.
 SHARED_TABLES = ("WRAPPERS", "VALUE_OPTIONS", "CODE_OPTIONS", "OWN_ARGUMENT", "PACKAGE_TOOLS", "PACKAGE_RUNS",
@@ -643,6 +655,77 @@ def check_models(settings: Path, projects: Path, agents: Path, today: dt.date) -
                        "session's model, or the pin goes stale (2026-12-02, cause 3b); remove the line")
 
 
+NO_REPO = "no claude-settings repo: nothing proves the public clone still builds"
+
+
+def clean_step(where: str, command: list, cwd: Path, env: dict, timeout: float):
+    """Run one step of the clean-clone build in its own session; a step that cannot run or hangs is a FAIL,
+    and None. A hang kills the whole session, so no grandchild writes into the temp dir once it is removed."""
+    try:
+        proc = subprocess.Popen(command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, start_new_session=True)
+    except OSError as error:
+        report("FAIL", "clean-clone", where, f"cannot run ({type(error).__name__}: {error.strerror})")
+        return None
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        proc.communicate()
+        report("FAIL", "clean-clone", where, f"timed out after {timeout:g} s")
+        return None
+    return subprocess.CompletedProcess(command, proc.returncode, out, err)
+
+
+def check_clean_clone(repo: Path = SETTINGS_REPO, local: Path = SKILL / "local", env: dict | None = None,
+                      scratch: Path | None = None, timeout: float = TOOL_SECONDS) -> None:
+    """Build the public clone from what the hourly sync would publish now, so a leak shows in the session
+    that wrote it, not at the next timer run (2026-12-05). Both steps run in a temp dir, removed after.
+    COUPLED to claude-settings-sync --stage DIR (stages into a new DIR, exits non-zero with its reason on
+    stderr) and to clean/build-clean's output (a hit per stdout line, a stale rule as a "WARN " line, exit
+    1 on any hit): a change to either contract moves this function with it.
+    NOT covered, because the stage stops after the mirror: the hourly run's check that no mirrored file is
+    git-ignored, the private repo's secret scan (scripts/secret-scan) before its commit, and clean/inventory,
+    which rewrites the clone README after the gates. A failure in any of those still shows only at the
+    hourly run."""
+    shown = f"~/{repo.relative_to(HOME)}" if repo.is_relative_to(HOME) else str(repo)
+    if not repo.is_dir():
+        report("FAIL" if local.is_dir() else "WARN", "clean-clone", shown, NO_REPO)
+        return
+    sync = repo / "claude-settings-sync"
+    if not sync.exists():
+        report("FAIL", "clean-clone", sync.name, "missing: nothing proves the public clone still builds")
+        return
+    env = {**os.environ, **(env or {}), "CLAUDE_SETTINGS_REPO": str(repo)}
+    with tempfile.TemporaryDirectory(prefix="rules-check-clean-", dir=scratch) as box:
+        staged, out = Path(box) / "repo", Path(box) / "clone"
+        where = f"{sync.name} --stage"
+        stage = clean_step(where, [str(sync), "--stage", str(staged)], repo, env, timeout)
+        if stage is None:
+            return
+        if stage.returncode != 0:
+            report("FAIL", "clean-clone", where, f"exit {stage.returncode}: {stage.stderr.strip()[-200:]}")
+            return
+        build = staged / "clean/build-clean"
+        if not build.exists():
+            report("FAIL", "clean-clone", build.name, "missing from the staged repo: nothing proves the public "
+                   "clone still builds")
+            return
+        out.mkdir()
+        done = clean_step(build.name, [str(build), str(out)], repo, env, timeout)  # in the repo, as hourly
+        if done is None:
+            return
+        lines = done.stdout.splitlines()
+        for line in lines:
+            if line.startswith("WARN "):
+                report("WARN", "clean-clone", build.name, line.removeprefix("WARN "))
+        if done.returncode != 0:
+            hits = [line for line in lines if line.strip() and not line.startswith("WARN ")]
+            for hit in hits or [f"exit {done.returncode}: {done.stderr.strip()[-200:]}"]:
+                report("FAIL", "clean-clone", build.name, hit)
+
+
 def notify(fails: list) -> None:
     """Put the FAIL lines on the shell board: a critical notify-send waits there until opened."""
     body = "\n".join(f"{kind} {where}: {message}"[:160] for _, kind, where, message in fails[:3])
@@ -761,6 +844,165 @@ def plant_codex_and_models(root: Path) -> None:
     check_models(settings, projects, agents, dt.date.today())
 
 
+# What plant_clean_clone() must find, exactly; "~BOX" is the selftest's temporary root.
+CLEAN_EXACT = sorted([
+    ("FAIL", "clean-clone", "~BOX/cc-none", NO_REPO),
+    ("WARN", "clean-clone", "~BOX/cc-none", NO_REPO),
+    ("FAIL", "clean-clone", "claude-settings-sync", "missing: nothing proves the public clone still builds"),
+    ("FAIL", "clean-clone", "claude-settings-sync --stage", "cannot run (PermissionError: Permission denied)"),
+    ("FAIL", "clean-clone", "claude-settings-sync --stage", "exit 1: FAIL: stage, line 7"),
+    ("FAIL", "clean-clone", "build-clean", "missing from the staged repo: nothing proves the public clone still builds"),
+    ("WARN", "clean-clone", "build-clean", "rule matched nothing (stale?): drop\tx"),
+    ("FAIL", "clean-clone", "build-clean", "LEAK a:1 [p] q"),
+    ("FAIL", "clean-clone", "build-clean", "DANGLING b:2 [dropped c] d"),
+    ("FAIL", "clean-clone", "build-clean", "exit 1: Traceback: boom"),
+    ("WARN", "clean-clone", "build-clean", "rule matched nothing (stale?): sub\ty"),
+    ("FAIL", "clean-clone", "claude-settings-sync --stage", "timed out after 1 s"),
+])
+# The end-to-end findings, through the real sync and build-clean (run where the repo exists): the leak
+# written this session, and per planted home the trashed skill the mirror excludes but the repo still holds
+# (the 2026-12-04 shape), which only a stage that copies the repo's claude/ can find.
+TRASHED = "LEAK claude/skills/.trash/old/SKILL.md:1 [planted-leak-marker] planted-leak-marker in a trashed skill"
+CLEAN_E2E = sorted([
+    ("FAIL", "clean-clone", "build-clean",
+     "LEAK claude/CLAUDE.md:1 [planted-leak-marker] planted-leak-marker, written this session"),
+    ("FAIL", "clean-clone", "build-clean", TRASHED),
+    ("FAIL", "clean-clone", "build-clean", TRASHED),
+])
+
+
+def plant_clean_clone(root: Path) -> tuple[list, bool]:
+    """Plant every clean-clone outcome beside look-alikes that must stay quiet. Stub scripts prove each
+    branch; where the repo exists, its real sync and build-clean stage planted homes, so a stage that does
+    not run the hourly mirror (replace, --delete, the memory loop) misses the leak or finds a stale one, and
+    the sync's own refusals, lock release and memory skipping are run directly. Hermetic: HOME and
+    XDG_RUNTIME_DIR are planted, so the real lock is never taken.
+    Returns (problems outside the findings, whether the end-to-end case ran)."""
+    scratch, xdg, problems = root / "clean-scratch", root / "clean-xdg", []
+    real_lock = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "claude-settings-sync.lock"
+    lock_before = real_lock.stat().st_mtime_ns if real_lock.exists() else None  # opening it for a lock stamps it
+    scratch.mkdir()
+    xdg.mkdir()
+    env = {"HOME": str(root / "cc-nobody"), "XDG_RUNTIME_DIR": str(xdg)}
+    stage = 'mkdir -p "$2" && cp -R "$CLAUDE_SETTINGS_REPO/clean" "$2/"\n'
+
+    def stub(name: str, sync: str | None, build: str | None = None, runnable: bool = True) -> Path:
+        repo = root / name
+        (repo / "clean").mkdir(parents=True)
+        for path, body in ((repo / "claude-settings-sync", sync), (repo / "clean/build-clean", build)):
+            if body is not None:
+                path.write_text("#!/bin/sh\n" + body)
+                path.chmod(0o755 if runnable else 0o644)
+        return repo
+
+    def check(repo: Path, **kwargs) -> None:
+        check_clean_clone(repo, **{"local": root, "env": env, "scratch": scratch, **kwargs})
+
+    check(root / "cc-none")  # no repo, local/ exists: FAIL
+    check(root / "cc-none", local=root / "no-local")  # the public clone: WARN
+    check(stub("cc-no-sync", None))
+    check(stub("cc-not-runnable", stage, runnable=False))
+    check(stub("cc-stage-fails", 'echo "FAIL: stage, line 7" >&2\nexit 1\n'))
+    check(stub("cc-no-build", 'mkdir -p "$2"\n'))
+    check(stub("cc-leaks", stage, 'echo "WARN rule matched nothing (stale?): drop\tx"\n'
+               'echo "LEAK a:1 [p] q"\necho "DANGLING b:2 [dropped c] d"\n'
+               'echo "leak gate: 1 hit(s), reference gate: 1 hit(s); do not publish" >&2\nexit 1\n'))
+    check(stub("cc-crashes", stage, 'echo "Traceback: boom" >&2\nexit 1\n'))
+    check(stub("cc-clean", stage, 'echo "leak gate: clean"\necho "reference gate: clean"\n'))  # quiet
+    check(stub("cc-stale", stage, 'echo "WARN rule matched nothing (stale?): sub\ty"\necho "leak gate: clean"\n'))
+    # A hang: the whole session dies, the grandchild too (its pid is kept outside the temp dir).
+    pid_file, started = root / "cc-hang.pid", dt.datetime.now()
+    check(stub("cc-hangs", f'sleep 60 & echo $! > "{pid_file}"\nsleep 60\n'), timeout=1)
+    took = (dt.datetime.now() - started).total_seconds()
+    if took > 10:
+        problems.append(f"clean-clone: a stage hung past its 1 s timeout returned after {took:.0f} s: its tree was not killed")
+    pid = int(pid_file.read_text()) if pid_file.exists() else None
+    with contextlib.suppress(OSError):
+        if pid is None or Path(f"/proc/{pid}/stat").read_text().split(") ")[-1][:1] != "Z":
+            problems.append(f"clean-clone: the hung stage's grandchild {pid} still runs after the timeout")
+    sync, build = SETTINGS_REPO / "claude-settings-sync", SETTINGS_REPO / "clean/build-clean"
+    ran = sync.exists() and build.exists()
+    if ran:
+        real = root / "cc-real"
+        for folder in ("clean", "codex", "tools", "claude/skills/gone", "claude/skills/.trash/old",
+                       "claude/projects/-gone/memory", "claude/projects/emptied/memory"):
+            (real / folder).mkdir(parents=True)
+        shutil.copy2(sync, real / sync.name)
+        shutil.copy2(build, real / "clean/build-clean")
+        for name, text in (("rules.txt", "# planted: no rules\n"), ("deny.txt", "planted-leak-marker\n"),
+                           ("allow.txt", ""), ("refs-ok.txt", "")):
+            (real / "clean" / name).write_text(text)
+        # Stale text the mirror must overwrite, delete (--delete), prune (the memory loop, for a project gone
+        # and for one whose memory became empty) and leave alone (an excluded .trash).
+        (real / "claude/CLAUDE.md").write_text("planted-leak-marker, stale in the repo\n")
+        (real / "claude/skills/gone/SKILL.md").write_text("planted-leak-marker in a deleted skill\n")
+        (real / "claude/skills/.trash/old/SKILL.md").write_text("planted-leak-marker in a trashed skill\n")
+        (real / "claude/projects/-gone/memory/m.md").write_text("planted-leak-marker in a deleted memory\n")
+        (real / "claude/projects/emptied/memory/m.md").write_text("planted-leak-marker in an emptied memory\n")
+        homes = (root / "cc-leaky-user", "planted-leak-marker, written this session\n"), \
+                (root / "cc-tidy-user", "nothing personal\n")
+        for home, text in homes:
+            for folder in (".claude/skills/kept", ".claude/projects/kept/memory", ".claude/projects/empty/memory",
+                           ".claude/projects/emptied/memory"):
+                (home / folder).mkdir(parents=True)
+            (home / ".claude/skills/kept/SKILL.md").write_text("kept\n")
+            (home / ".claude/projects/kept/memory/k.md").write_text("kept\n")
+            (home / ".claude/CLAUDE.md").write_text(text)
+            check(real, env={**env, "HOME": str(home)})
+        problems += stage_cases(real, root, {**env, "HOME": str(homes[1][0])})
+    elif (SKILL / "local").is_dir():
+        problems.append(f"clean-clone: the end-to-end case cannot run: no {sync} or {build}")
+    left = sorted(p.name for p in scratch.iterdir())
+    if left:
+        problems.append(f"clean-clone: temp dirs left behind: {left}")
+    if (real_lock.stat().st_mtime_ns if real_lock.exists() else None) != lock_before:
+        problems.append(f"clean-clone: the selftest opened the real {real_lock.name} (or an hourly sync ran "
+                        "meanwhile: run it again)")
+    return problems, ran
+
+
+def stage_cases(real: Path, root: Path, env: dict) -> list:
+    """Run the planted repo's real sync in stage mode directly: it refuses a DIR inside the repo, an
+    option-like DIR and a non-empty DIR (exit 2, nothing created); a stage holds no lock while it mirrors
+    (an rsync shim on PATH tries the exclusive lock each time it runs); and the memory loop skips an empty
+    memory dir (no rsync for it) and removes the copy of one that became empty, but mirrors one with files.
+    Every call runs in root, so a mutant that stages into a relative DIR writes there, never into the repo."""
+    problems, sync = [], str(real / "claude-settings-sync")
+    env = {**os.environ, **env, "CLAUDE_SETTINGS_REPO": str(real)}
+    (root / "cc-full").mkdir()
+    (root / "cc-full/x").touch()
+    for args, says in (([str(real / "claude/x")], "is inside the repo"), (["--dry-run"], "--stage needs a directory"),
+                       ([str(root / "cc-full")], "is not empty")):
+        done = subprocess.run([sync, "--stage", *args], cwd=root, env=env, capture_output=True, text=True, timeout=60)
+        if done.returncode != 2 or says not in done.stderr:
+            problems.append(f"clean-clone: --stage {args[0]} gave exit {done.returncode} ({done.stderr.strip()[-120:]}), "
+                            f"want exit 2 saying '{says}'")
+    if (real / "claude/x").exists():
+        problems.append("clean-clone: a refused --stage created its DIR anyway")
+    rsync, shim, probe = shutil.which("rsync"), root / "cc-shim", root / "cc-probe"
+    shim.mkdir()
+    (shim / "rsync").write_text(f'#!/bin/sh\necho "ran $*" >> "{probe}"\nflock -n -x "$XDG_RUNTIME_DIR/claude-settings-sync.lock" '
+                                f'true || echo held >> "{probe}"\nexec "{rsync}" "$@"\n')
+    (shim / "rsync").chmod(0o755)
+    staged = root / "cc-staged"
+    done = subprocess.run([sync, "--stage", str(staged)], cwd=root, env={**env, "PATH": f"{shim}:{env.get('PATH', '')}"},
+                          capture_output=True, text=True, timeout=60)
+    calls = probe.read_text().splitlines() if probe.exists() else []
+    if done.returncode != 0:
+        problems.append(f"clean-clone: a stage of the planted repo gave exit {done.returncode}: {done.stderr.strip()[-120:]}")
+    elif not any(c.startswith("ran ") for c in calls) or "held" in calls:
+        problems.append(f"clean-clone: the stage's lock while mirroring: {calls.count('held')} of the rsync runs found it "
+                        "held (want none), or rsync never ran")
+    if any("/projects/empty/memory/" in c for c in calls):
+        problems.append("clean-clone: the stage ran rsync on an empty memory dir (one process each: ~10 s for 192)")
+    memories = staged / "claude/projects"
+    if done.returncode == 0 and ((memories / "empty").exists() or (memories / "emptied").exists()
+                                 or not (memories / "kept/memory/k.md").exists()):
+        problems.append(f"clean-clone: staged memories are {sorted(p.name for p in memories.iterdir())}, want "
+                        "['kept']: an empty memory dir is skipped and the copy of an emptied one removed")
+    return problems
+
+
 def selftest() -> int:
     """Each FAIL class must fire on a planted violation and stay quiet on its look-alike."""
     global OK_FILE, COMPLY, SIZE_FILE, MODELS_OK_FILE, CODEX_SKILLS_OK_FILE
@@ -860,6 +1102,7 @@ def selftest() -> int:
                 check_size(root / "CLAUDE.md")
             check_hooks()
             plant_codex_and_models(root)
+            clean_problems, clean_ran = plant_clean_clone(root)
             check_parsers(root / "guard.py", root / "target.py", parity=False)  # `watch` missing: one finding
             check_parsers(root / "guard.py", root / "twin.py", parity=False)  # the same tables: quiet
             check_parsers(root / "guard.py", root / "lacking.py", parity=False)  # a table absent: one finding
@@ -877,8 +1120,10 @@ def selftest() -> int:
             OK_FILE, COMPLY, SIZE_FILE, MODELS_OK_FILE, CODEX_SKILLS_OK_FILE = saved
         exact = sorted((level, kind, where.replace(str(root / "home"), "~"), message)
                        for level, kind, where, message in findings if kind in ("codex", "models"))
+        clean = sorted((level, kind, where.replace(cite, "~BOX"), message)
+                       for level, kind, where, message in findings if kind == "clean-clone")
         got = [(kind, message.replace(cite, "~BOX")) for level, kind, _, message in findings
-               if level == "FAIL" and kind not in ("codex", "models")]
+               if level == "FAIL" and kind not in ("codex", "models", "clean-clone")]
         size_warns = [(where, message) for level, kind, where, message in findings if level == "WARN" and kind == "size"]
     want = [
         ("dead-path", "~BOX/never-existed.md"),
@@ -925,6 +1170,17 @@ def selftest() -> int:
         if exact.count(item) != EXACT.count(item):
             print(f"FAIL  {item[1]} {item[0]}: {item[2]}: found {exact.count(item)} times, want {EXACT.count(item)}: {item[3]}")
             bad += 1
+    want_clean = sorted(CLEAN_EXACT + (CLEAN_E2E if clean_ran else []))
+    for item in sorted(set(clean) | set(want_clean)):
+        if clean.count(item) != want_clean.count(item):
+            print(f"FAIL  {item[1]} {item[0]}: {item[2]}: found {clean.count(item)} times, want "
+                  f"{want_clean.count(item)}: {item[3]}")
+            bad += 1
+    for problem in clean_problems:
+        print(f"FAIL  {problem}")
+        bad += 1
+    if not clean_ran and not clean_problems:
+        print("note  clean-clone: no claude-settings repo here, so the end-to-end case did not run")
     for (guard, gate), want_count, count in zip(pairs, pairs.values(), counts):
         if count != want_count:
             print(f"FAIL  parsers: the corpus gave {count} findings on {guard} + {gate}, want {want_count}")
@@ -949,6 +1205,7 @@ def check_all(root: Path) -> None:
     check_vendored()
     check_codex()
     check_models(CLAUDE / "settings.json", CLAUDE / "projects", AGENTS, today)
+    check_clean_clone()
 
 
 def main() -> None:

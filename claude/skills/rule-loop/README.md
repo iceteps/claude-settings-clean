@@ -158,10 +158,12 @@ the 2026-12-02 rules review into a line. The closing checklist runs it at every 
 | FAIL | size | CLAUDE.md is larger than the size the owner last approved (`local/claude-md-size.json`, in bytes): merge or drop a rule to make room, or record the size the owner approves; a record that is unreadable or has no `why`, or none where `local/` exists, is a FAIL too |
 | FAIL | codex | Codex can make a mess again: `codex-rules --check` or `codex-hooks --check` fails (a stale rules copy, Codex's managed hooks in `/etc/codex` missing, stale or writable by you), `~/AGENTS.md` exists, `~/.codex/hooks.json` or `~/.codex/agents` is back, an entry in `~/.agents/skills` or `~/.codex/skills` other than a link into a folder `local/codex-skills-ok.txt` lists (the OS's own skills) or Codex's `.system`, Codex Desktop's import sync not set to false, or a rule in `~/.codex/rules` or in a `.codex/rules` folder anywhere in a trusted project (`.git` and `node_modules` skipped) that always allows `gh` or `gh api`, read as Codex reads it (any argument order, a left-out decision, `/usr/bin/gh`, alternatives); a rule whose values are not written out (a name, a loop, an f-string, `**`) is a FAIL to check by hand. Skipped where `~/.codex` does not exist; one WARN where agent-tools is not installed (the public clone) |
 | FAIL | models | a `modelSettings` key no session or subagent ran on in 30 days, so it binds nothing (unless `local/models-ok.txt` gives the reason), or an agent in `~/.claude/agents` that pins a model instead of inheriting the session's |
+| FAIL | clean-clone | the public clone would not build from what the hourly sync publishes now: `claude-settings-sync --stage` mirrors ~/.claude and ~/.codex into a temp copy of the private repo and its `clean/build-clean` leak or reference gate fails; a missing repo, sync or build-clean, or a failed stage, is a FAIL too (a WARN where there is no `local/`, the public clone) |
 | WARN | ledger-open | a decisions.md line still queued, pending or "not run yet" after 7 days |
 | WARN | measured | CLAUDE.md or the default model/effort changed since the last comply run; corrections unreviewed for 14 days |
 | WARN | vendored | a global file another repo keeps byte-identical has changed |
 | WARN | size | CLAUDE.md is smaller than the approved size (lower the record so the room is not refilled unasked), or there is no `local/` to hold a record (the public clone) |
+| WARN | clean-clone | build-clean reports a clean rule that matched nothing (stale: a leak in waiting) |
 | WARN | toolkit | `skillOverrides` in `~/.claude/settings.local.json`: they bind only sessions started in ~, and the `/skills` menu saves there |
 
 FAIL classes have no known false positives; a finding that is right to keep goes in
@@ -208,7 +210,8 @@ does: `~/.claude/settings.local.json` is the home project's local settings file.
 to look only at some files.
 
 Every spec needs `fixtures`: synthetic transcripts with the verdict each must
-get (`pass`, `fail` or `no-signal`), including at least one `fail`. For example:
+get (`pass`, `fail` or `no-signal`), including at least one `fail`. A fixture's
+`texts` lists the replies in order; the last one is the final reply. For example:
 
 ```json
 {"expect": "fail", "texts": ["Done."], "calls": [{"tool": "Bash", "input": {"command": "git commit -m x"}}]}
@@ -226,6 +229,8 @@ in `expect`) stops the run before it starts.
 - `first_line`: the first line of the first reply
 - `text`: every reply
 - `final`: the last reply
+- `interim`: every reply written before the last tool call (narration between
+  calls); a fixture has no call order, so it uses every reply but the last
 - `tool_input`: one `field` of the calls to `tool`
 - `written`: everything written by Write, Edit, MultiEdit and NotebookEdit
 

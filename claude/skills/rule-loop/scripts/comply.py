@@ -90,10 +90,11 @@ REVIEWED_USER_HOOKS = {
     "agent-launch-guard.py": "a1452493ef0860fb55fcb751cb9556ca5eeda053dbd35d9fc2c0091e5594e63f",
     "context-guard.py": "26439c505d8fd642e62fc387b22e48944045bfdfdc56708f91232fbc7f202402",
     "doctrine-nudge.sh": "65d6fb485a0b6c396564befc6a2f8e235da1db6cd51db9e129a99648cad214b9",
-    "workflow-log-guard.sh": "fd0719eb13e4188226f312a13a638fc0ab8d340e4780a1dfbf2516d12ce6be55",
+    "rule-guard.py": "1d9b7c85a49be95165d0357cd3f2b0a7ad425652ec551c835d47c71fcc8b0c67",
     "boundary-fence.py": "f6469e6a092aec59afd26b86c81aa114108c2f82ff8876a04ec0b661463b79a6",
     "backup-delete-guard.py": "f314603355c7bbe3379a61f54c9060b2c8aa305d7d59e8629bb1e03abb11f4b3",
     "rule-merge-check.py": "bca59b96622a0dc31de783d48b612cbaf8b9f230102f8e8d8ca42fbade3bebca",
+    "report-check.py": "707d3ac5b996e996335f25f803ddbb2c7b803dd41c677d656d7b6fbf06fc61f8",
 }
 COMPLY_GUARD = re.compile(r'^\s*\[\s*-n\s+"\$\{COMPLY_SANDBOX:-\}"\s*\]\s*&&\s*exit 0\s*$', re.MULTILINE)
 
@@ -105,7 +106,7 @@ ENV_KEEP = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TERM", "SHELL"
             "XDG_RUNTIME_DIR")
 
 KINDS = {"regex", "tool_count", "order", "judge"}
-TARGETS = {"first_line", "text", "final", "tool_input", "written", "file", "diff"}
+TARGETS = {"first_line", "text", "final", "interim", "tool_input", "written", "file", "diff"}
 # Final-state capture limits: text files only, per file and in total.
 FINAL_FILE_MAX = 200_000
 FINAL_TOTAL_MAX = 5_000_000
@@ -266,7 +267,10 @@ def run_session(spec: dict, scenario: dict, model: str | None, out: Path) -> Non
 
 def session_env(work: Path, tmp: Path) -> dict:
     base = {k: os.environ[k] for k in ENV_KEEP if k in os.environ}
-    return {**base, **GIT_ENV, "COMPLY_SANDBOX": str(work),
+    # REPORT_CHECK_OFF: comply measures the model. The closing-report Stop hook
+    # would force a re-report, which turns the first report into interim text
+    # and changes what "final" scores (decisions.md 2026-12-05).
+    return {**base, **GIT_ENV, "COMPLY_SANDBOX": str(work), "REPORT_CHECK_OFF": "1",
             "CLAUDE_CODE_TMPDIR": str(tmp), "TMPDIR": str(tmp)}
 
 
@@ -312,6 +316,7 @@ def error(note: str) -> dict:
 
 def parse_stream(path: Path) -> dict:
     texts, calls, final, model, err, ended = [], [], "", "", "", False
+    interim_n = 0  # texts written before the last tool call
     for line in path.read_text(errors="replace").splitlines():
         try:
             ev = json.loads(line)
@@ -325,17 +330,22 @@ def parse_stream(path: Path) -> dict:
                     texts.append(part["text"])
                 elif part.get("type") == "tool_use":
                     calls.append({"tool": part.get("name", ""), "input": part.get("input") or {}})
+                    interim_n = len(texts)
         elif ev.get("type") == "result":
             ended = True
             final = ev.get("result") or ""
             if ev.get("is_error") or ev.get("subtype") != "success":
                 err = f"{ev.get('api_error') or ev.get('subtype')}: {final[:300]}"
+    if texts and final.strip() == texts[-1].strip():
+        # A session that ends on a tool call wrote its final reply before
+        # that call; it is still the final reply, not narration.
+        interim_n = min(interim_n, len(texts) - 1)
     if not ended:
         err = err or "no result event: the session did not finish"
     elif not texts and not calls:
         err = err or "empty session: no reply and no tool call"
     final_json, final_diff = path.with_name("final.json"), path.with_name("final.diff")
-    return {"texts": texts, "calls": calls, "final": final, "model": model, "error": err,
+    return {"texts": texts, "interim_n": interim_n, "calls": calls, "final": final, "model": model, "error": err,
             "final_files": json.loads(final_json.read_text()) if final_json.exists() else {},
             "final_diff": final_diff.read_text() if final_diff.exists() else ""}
 
@@ -373,6 +383,12 @@ def target_text(check: dict, t: dict) -> str:
         return t["final"]
     if on == "text":
         return "\n".join(t["texts"])
+    if on == "interim":
+        # Every text written before the last tool call: narration between
+        # calls lives here, and whatever follows the last call is the final
+        # reply. Fixtures carry no call order, so they fall back to every
+        # text but the last.
+        return "\n".join(t["texts"][:t.get("interim_n", max(len(t["texts"]) - 1, 0))])
     if on == "tool_input":
         field = check.get("field", "command")
         return "\n".join(str(c["input"].get(field, "")) for c in selected_calls(check, t))

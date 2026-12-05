@@ -18,22 +18,14 @@
           {
             "type": "command",
             "command": "$HOME/.claude/hooks/agent-launch-guard.py",
-            "timeout": 10
+            "timeout": 10,
+            "onFailure": "block"
           },
           {
             "type": "command",
             "command": "$HOME/.claude/hooks/backup-delete-guard.py",
-            "timeout": 10
-          }
-        ]
-      },
-      {
-        "matcher": "Write",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "$HOME/.claude/hooks/workflow-log-guard.sh",
-            "timeout": 10
+            "timeout": 10,
+            "onFailure": "block"
           }
         ]
       },
@@ -43,7 +35,8 @@
           {
             "type": "command",
             "command": "$HOME/.claude/hooks/boundary-fence.py",
-            "timeout": 10
+            "timeout": 10,
+            "onFailure": "block"
           }
         ]
       }
