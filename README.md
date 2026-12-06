@@ -17,7 +17,7 @@ preferences removed, so it updates whenever the source does.
 
 <!-- inventory:start -->
 
-Generated from the files in this repo: 30 skills, 2 agents, 7 hooks, 6 commands.
+Generated from the files in this repo: 32 skills, 2 agents, 7 hooks, 6 commands.
 
 ### Skills (`claude/skills/`)
 
@@ -50,6 +50,8 @@ Generated from the files in this repo: 30 skills, 2 agents, 7 hooks, 6 commands.
 | `rule-loop` | Find the owner's corrections in past Claude and Codex sessions, turn the recurring ones into rules or hooks, and MEASURE whether each rule is actually followed by running sandboxed headless sessions ... |
 | `run-gates` | Run the verification gates against ANY project without installing anything into it — hardcoded strings, RTL invariants, i18n parity, design tokens, font pairing, declared conventions, FILEMAP cited ... |
 | `store-readiness` | Audit a mobile app against the Apple App Store and Google Play submission walls before anyone promises a release — permissions and purpose strings, privacy manifest, account deletion, privacy policy, ... |
+| `supabase` |  |
+| `supabase-postgres-best-practices` |  |
 | `verify-deep` | The full verification pass for ANY project — the project's automatic gates PLUS the hand audits gates are blind to, honest exit-code capture (an errored run is never a pass), proof that every check ... |
 | `vet-install` | Trust assessment before installing, fixing, integrating, or debugging third-party software — any `curl \| sh` installer, root install, closed binary, a plugin or launcher that downloads a prebuilt ... |
 | `web-acceptance` | Measured phone acceptance for any user-facing web surface. Runs a Playwright script that measures the three binding axes per element (no horizontal scroll at 320px; nothing overlapping, clipped by an ... |
