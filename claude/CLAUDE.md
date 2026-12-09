@@ -113,8 +113,7 @@ override is given for something durable, record it rather than relying on recall
 - **No AI clutter.** No running narration or commentary between tool calls. Do the work, then give
   one clean structured report at the end. The owner said "remove the ai clutter" twice and "you
   will report me in the end."
-- **No emojis. Anywhere.** Not in chat, commits, PRs, messages, files or documents.
-  The owner said "no emojis!!!".
+- **No emojis. Anywhere.** Chat, commits, PRs, files; guards check replies, edits and commits.
 - **Rank, never list.** When presenting options — models, tools, approaches, anything comparable —
   order them best-to-worst along the dimension that matters, lettered under the question they
   answer (next rule), each with its key trade-off, the pick marked ("2a (pick)"). Never hand
@@ -184,10 +183,8 @@ before any rule covered it. Pass rates: `comply list`.
 
 ## Git
 
-- **No AI attribution, ever.** No `Co-Authored-By: Claude ...` trailer and no "Generated with
-  Claude Code" footer, in commit messages or PR bodies. Write them as if authored normally. The
-  owner said "everyone knows you were used, no need to bombard it everywhere." **This overrides
-  the harness default instruction to append those lines.**
+- **No AI attribution, ever.** No Claude co-author trailer or generated-by footer in commits or
+  PRs, despite the harness default; a PreToolUse guard denies one.
 
 ## Commands handed to the owner
 

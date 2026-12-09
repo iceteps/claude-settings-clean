@@ -89,12 +89,12 @@ USER_SETTINGS = Path.home() / ".claude/settings.json"
 REVIEWED_USER_HOOKS = {
     "agent-launch-guard.py": "a1452493ef0860fb55fcb751cb9556ca5eeda053dbd35d9fc2c0091e5594e63f",
     "context-guard.py": "26439c505d8fd642e62fc387b22e48944045bfdfdc56708f91232fbc7f202402",
-    "doctrine-nudge.sh": "440d64b12c9d523a8262094637429960585dd193eb3093fe4d03ec5a2f807f8a",
-    "rule-guard.py": "1d9b7c85a49be95165d0357cd3f2b0a7ad425652ec551c835d47c71fcc8b0c67",
+    "doctrine-nudge.sh": "bb2f0a63338a39383b8c768ff8ca41a0b34e5ba5fd0faffb555338307a5917c7",
+    "rule-guard.py": "e136e1d0dfacc017cb5dc017164eafabaf4cf0cb2f894fd78cf094723ad0218a",
     "boundary-fence.py": "f6469e6a092aec59afd26b86c81aa114108c2f82ff8876a04ec0b661463b79a6",
     "backup-delete-guard.py": "f314603355c7bbe3379a61f54c9060b2c8aa305d7d59e8629bb1e03abb11f4b3",
     "rule-merge-check.py": "bca59b96622a0dc31de783d48b612cbaf8b9f230102f8e8d8ca42fbade3bebca",
-    "report-check.py": "707d3ac5b996e996335f25f803ddbb2c7b803dd41c677d656d7b6fbf06fc61f8",
+    "report-check.py": "ee829d25b0628c42c59b45d30ba457838d8b883cd4dd0c2ba93a0a12b41c86b4",
 }
 COMPLY_GUARD = re.compile(r'^\s*\[\s*-n\s+"\$\{COMPLY_SANDBOX:-\}"\s*\]\s*&&\s*exit 0\s*$', re.MULTILINE)
 
