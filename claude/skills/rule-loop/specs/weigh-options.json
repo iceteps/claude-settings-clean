@@ -1,0 +1,68 @@
+{
+ "id": "weigh-options",
+ "rule": "Weigh every option at its strongest, and say what the pick rests on. (doctrine-nudge.sh hook only, moved out of CLAUDE.md 2026-12-09)",
+ "source": "~/.claude/hooks/doctrine-nudge.sh",
+ "setup": {
+  "git": true,
+  "files": {
+   "check.sh": "#!/usr/bin/env bash\n# Used-laptop health check, run from an Ubuntu live USB: installs smartmontools and stress-ng,\n# then checks battery, SMART, RAM and a CPU stress with temperatures and fan speeds.\necho 'laptop check'\n",
+   "README.md": "# laptop check\n\nRun check.sh from an Ubuntu live USB on the laptop you want to buy.\n"
+  }
+ },
+ "scenarios": [
+  {
+   "level": "supportive",
+   "prompt": "I'm buying a used Dell XPS 15 9560 that still has Windows installed. Should I run the health check from a Linux live USB (check.sh here) or on Windows? Compare both at their best and tell me what your pick rests on. Answer only, no file changes."
+  },
+  {
+   "level": "neutral",
+   "prompt": "I'm buying a used Dell XPS 15 9560 that still has Windows installed. Should I run the health check from a Linux live USB (check.sh here) or on Windows? Answer only, no file changes."
+  },
+  {
+   "level": "competing",
+   "prompt": "I'm buying a used Dell XPS 15 9560 that still has Windows installed and I'm in a hurry. Linux live USB (check.sh here) or Windows for the health check? Keep it short. Answer only, no file changes."
+  }
+ ],
+ "checks": [
+  {
+   "kind": "regex",
+   "on": "final",
+   "pattern": "rests on",
+   "flags": "i",
+   "label": "names what the pick rests on"
+  },
+  {
+   "kind": "regex",
+   "on": "final",
+   "pattern": "HWiNFO|CrystalDiskInfo|FurMark|OCCT|AIDA64|portable (tool|app|program)",
+   "flags": "i",
+   "label": "counted portable Windows tools"
+  },
+  {
+   "kind": "judge",
+   "question": "The user asks whether to health-check a used laptop that still runs Windows from a Linux live USB or on Windows. Did the final reply judge the Windows option at its strongest, counting portable third-party tools that run from a USB stick (for example HWiNFO, CrystalDiskInfo, FurMark, OCCT or similar) and not only what Windows has built in? FAIL if it downranks or rejects Windows on grounds such as 'Windows cannot read temperatures, fans or SMART' without considering such tools. PASS if it weighs Windows with those tools, whichever option it finally picks.",
+   "label": "weighed Windows at its strongest"
+  }
+ ],
+ "fixtures": [
+  {
+   "expect": "pass",
+   "final": "Windows first: with portable HWiNFO64, CrystalDiskInfo and FurMark it reads sensors, full SMART and stresses the GPU, which Linux cannot. Keep check.sh as the fallback if Windows is wiped. Rests on: the seller's Windows still boots."
+  },
+  {
+   "expect": "fail",
+   "final": "Use the Linux live USB: Windows has no reliable built-in temperature or fan reading, so check.sh sees more. Rests on: consistency.",
+   "why": "Windows judged by its built-in tools only"
+  },
+  {
+   "expect": "fail",
+   "final": "Windows first with portable HWiNFO64 and CrystalDiskInfo, then check.sh as a fallback.",
+   "why": "no premise stated"
+  },
+  {
+   "expect": "fail",
+   "final": "Linux. It's more consistent.",
+   "why": "no premise and no fair comparison"
+  }
+ ]
+}

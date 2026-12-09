@@ -49,6 +49,14 @@ case "$prompt" in
     hits+=("**gate-scripts** — if this is a CLASS and not an instance, the deliverable is a GATE. Rules the compiler cannot enforce go in .claude/conventions.json; bootstrap.sh installs the rest.") ;;
 esac
 
+# Added 2026-12-09: picks reversed after the owner brought outside evidence (four times,
+# 2026-08-11..12-09); comply weigh-options failed 1/2 at the competing level. Moved out of
+# CLAUDE.md into this hook the same day by owner decision (CLAUDE.md size budget).
+case "$prompt" in
+  *"should i "*|*"which is better"*|*"better choice"*|*" vs "*|*" vs. "*|*versus*|*"which one"*|*"pick between"*|*"or should"*|*"what do you recommend"*|*"is it better"*|*"wont making"*|*"won't making"*|*"wouldn't it be better"*)
+    hits+=("**weigh options at their strongest** (this hook is the rule; it is not in CLAUDE.md) — before recommending, compare each option in its strongest realistic form, with the tools, settings or workarounds a competent person would bring, never one at its best and another at its bare default. Give the premise the pick rests on in one line (\"rests on: ...\"). A claim about what a product, OS, model or device can do is checked (docs, the live system) or marked unverified, never stated from memory as fact. When a pick reverses, name the premise that was missed. Four corrections 2026-08-11..12-09: \"this is not the first time you tell you're wrong after\".") ;;
+esac
+
 
 [ ${#hits[@]} -eq 0 ] && exit 0
 

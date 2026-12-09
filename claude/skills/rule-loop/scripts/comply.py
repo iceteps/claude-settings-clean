@@ -89,7 +89,7 @@ USER_SETTINGS = Path.home() / ".claude/settings.json"
 REVIEWED_USER_HOOKS = {
     "agent-launch-guard.py": "a1452493ef0860fb55fcb751cb9556ca5eeda053dbd35d9fc2c0091e5594e63f",
     "context-guard.py": "26439c505d8fd642e62fc387b22e48944045bfdfdc56708f91232fbc7f202402",
-    "doctrine-nudge.sh": "65d6fb485a0b6c396564befc6a2f8e235da1db6cd51db9e129a99648cad214b9",
+    "doctrine-nudge.sh": "440d64b12c9d523a8262094637429960585dd193eb3093fe4d03ec5a2f807f8a",
     "rule-guard.py": "1d9b7c85a49be95165d0357cd3f2b0a7ad425652ec551c835d47c71fcc8b0c67",
     "boundary-fence.py": "f6469e6a092aec59afd26b86c81aa114108c2f82ff8876a04ec0b661463b79a6",
     "backup-delete-guard.py": "f314603355c7bbe3379a61f54c9060b2c8aa305d7d59e8629bb1e03abb11f4b3",
