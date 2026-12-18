@@ -65,11 +65,11 @@
     "github@anthropic-plugin-directory": [
       {
         "scope": "user",
-        "installPath": "~/.claude/plugins/cache/anthropic-plugin-directory/github/c6ad3c03c9da-0e62e4cb",
-        "version": "c6ad3c03c9da-0e62e4cb",
+        "installPath": "~/.claude/plugins/cache/anthropic-plugin-directory/github/c9308d8f85c0-0e62e4cb",
+        "version": "c9308d8f85c0-0e62e4cb",
         "installedAt": "2026-11-04T00:56:34.453Z",
-        "lastUpdated": "2026-12-18T20:36:59.403Z",
-        "gitCommitSha": "c6ad3c03c9da6a0601ac767e612b83a7a097259e",
+        "lastUpdated": "2026-12-18T21:17:36.559Z",
+        "gitCommitSha": "c9308d8f85c0dd11919e9c9620743e5246980241",
         "directoryRepositoryKey": "github.com/anthropics/claude-plugins-official#external_plugins/github"
       }
     ]
