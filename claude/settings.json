@@ -4,7 +4,7 @@
     "IMPECCABLE_NO_TELEMETRY": "1",
     "IMPECCABLE_NO_UPDATE_CHECK": "1"
   },
-  "model": "opus",
+  "model": "claude-fable-5-2",
   "skillOverrides": {
     "rn-rtl": "user-invocable-only",
     "rn-i18n-scaffold": "user-invocable-only",
@@ -90,7 +90,8 @@
     "engineering@synced": false,
     "design@synced": false,
     "vercel@anthropic-plugin-directory": true,
-    "github@anthropic-plugin-directory": true
+    "github@anthropic-plugin-directory": true,
+    "rust-analyzer-lsp@claude-plugins-official": true
   },
   "extraKnownMarketplaces": {
     "impeccable": {

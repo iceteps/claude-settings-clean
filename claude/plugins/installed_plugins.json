@@ -72,6 +72,16 @@
         "gitCommitSha": "c9308d8f85c0dd11919e9c9620743e5246980241",
         "directoryRepositoryKey": "github.com/anthropics/claude-plugins-official#external_plugins/github"
       }
+    ],
+    "rust-analyzer-lsp@claude-plugins-official": [
+      {
+        "scope": "user",
+        "installPath": "~/.claude/plugins/cache/claude-plugins-official/rust-analyzer-lsp/1.0.0",
+        "version": "1.0.0",
+        "installedAt": "2026-12-20T07:50:34.597Z",
+        "lastUpdated": "2026-12-20T07:50:34.597Z",
+        "gitCommitSha": "c9308d8f85c000000000f9626e1ab5edf3e18c98"
+      }
     ]
   }
 }
