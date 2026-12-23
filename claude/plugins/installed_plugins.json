@@ -54,11 +54,11 @@
     "vercel@anthropic-plugin-directory": [
       {
         "scope": "user",
-        "installPath": "~/.claude/plugins/cache/anthropic-plugin-directory/vercel/0.58.3-42bd25624984",
-        "version": "0.58.3-42bd25624984",
+        "installPath": "~/.claude/plugins/cache/anthropic-plugin-directory/vercel/0.58.3-06632f095fc9",
+        "version": "0.58.3-06632f095fc9",
         "installedAt": "2026-11-04T00:55:02.260Z",
-        "lastUpdated": "2026-12-18T20:36:58.863Z",
-        "gitCommitSha": "42bd25624984d83ad52a6d8d085dc2dd41a06d03",
+        "lastUpdated": "2026-12-22T23:35:37.657Z",
+        "gitCommitSha": "06632f095fc9c9f498fa4731df85242e9d6bebf5",
         "directoryRepositoryKey": "github.com/vercel/vercel-plugin#"
       }
     ],
