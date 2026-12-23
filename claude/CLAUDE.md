@@ -209,7 +209,9 @@ before any rule covered it. Pass rates: `comply list`.
   which proves every file's bytes first and otherwise deletes nothing; the
   `backup-delete-guard.py` hook denies deleting backup-looking paths by shell.
 - **Every tool built for the owner gets a README and a user guide** (what, install, usage, how
-  it works), structured to become a small public GitHub repo once the owner calls it finished.
+  it works), structured to become a small public repo once finished. A guide is a manual by
+  task (use, then administer), never a build report. Owner, 2026-12-23: *"you filled the file
+  like a report"*.
 
 ## Machine-wide
 

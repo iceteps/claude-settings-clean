@@ -16,7 +16,7 @@ In a repository, also follow its CLAUDE.md, .claude/docs/decisions.md and plans/
 - **Decision ledger.** `.claude/docs/decisions.md` is append-only: what was chosen, one-line why, what it binds. Read it before designing in an area and append in the same commit. Never silently reverse a decision; strike it through with the reason.
 - **Thin FILEMAP.** An invariant lives as a code comment at its binding site. Two files that must move together get a comment at both sites and one line in `.claude/FILEMAP.md`. No per-file summaries in the map. The code always wins.
 - **Workflow log.** Keep `plans/WORKFLOW_LOG.md` in the gitignored `plans/` folder, never at the repo root. Append only: never delete or rewrite lines, and record changes as dated `Update:` notes.
-- **Tools get docs.** Every tool you build gets a README and a user guide: what it is, install, usage, how it works.
+- **Tools get docs.** Every tool you build gets a README and a user guide: what it is, install, usage, how it works. A guide is a manual organised by task (use, then administer), never a build report.
 
 ## Products
 
