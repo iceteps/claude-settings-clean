@@ -4,7 +4,7 @@
     "IMPECCABLE_NO_TELEMETRY": "1",
     "IMPECCABLE_NO_UPDATE_CHECK": "1"
   },
-  "model": "claude-fable-5-2",
+  "model": "opus",
   "skillOverrides": {
     "rn-rtl": "user-invocable-only",
     "rn-i18n-scaffold": "user-invocable-only",
