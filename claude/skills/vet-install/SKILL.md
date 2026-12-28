@@ -15,6 +15,9 @@ This machine is post-compromise (2026-08-10). Helping competently with a bad ide
 - DNS, VPN, proxy, ad-blocker, "privacy" services — anything in the middle of all traffic
 - auth/credential tooling, password managers, key agents, browser extensions
 - kernel modules, drivers from sources outside your distribution
+- addons, plugins and hosted services (a Stremio or CloudStream addon, an MCP server), even when
+  the owner has said "add it": an approval is not a vet. State what it runs, what it sees, and
+  whether the live service can be shown to match its source (owner, 2026-12-29)
 - npm/pip packages that are not the obvious well-known one (`npm ignore-scripts` is `true` globally — keep it that way)
 
 ## The assessment — do this before touching anything

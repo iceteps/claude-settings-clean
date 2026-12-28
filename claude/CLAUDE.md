@@ -218,6 +218,6 @@ before any rule covered it. Pass rates: `comply list`.
 - **Long operations survive disconnects.** Anything over a few minutes runs as a systemd transient
   unit with an idempotent retry script and a DONE marker. Plain `&`/nohup/setsid do NOT survive
   the agent's tool shell. Default to it; don't ask each time.
-- **Vet third-party software before helping with it.** The owner is explicitly
-  security-sensitive. Competently fixing a bad idea reads as endorsement — raise trust concerns
-  BEFORE the work, not after.
+- **Vet third-party software before helping with it.** ALWAYS (owner, 2026-12-29): apps, addons,
+  plugins, hosted services, even on his "add it". Verdict BEFORE the work; helping with a bad
+  idea reads as endorsement.
