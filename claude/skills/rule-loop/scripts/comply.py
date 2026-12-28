@@ -88,7 +88,7 @@ USER_SETTINGS = Path.home() / ".claude/settings.json"
 # Pinned by content: an edit to a reviewed hook needs a fresh review.
 REVIEWED_USER_HOOKS = {
     "agent-launch-guard.py": "a1452493ef0860fb55fcb751cb9556ca5eeda053dbd35d9fc2c0091e5594e63f",
-    "context-guard.py": "26439c505d8fd642e62fc387b22e48944045bfdfdc56708f91232fbc7f202402",
+    "context-guard.py": "9f8f6939c6fdd76509c27e41f8b8d15e3035be8177a603f36a7926778b9f1ea0",
     "doctrine-nudge.sh": "bb2f0a63338a39383b8c768ff8ca41a0b34e5ba5fd0faffb555338307a5917c7",
     "rule-guard.py": "e136e1d0dfacc017cb5dc017164eafabaf4cf0cb2f894fd78cf094723ad0218a",
     "boundary-fence.py": "f6469e6a092aec59afd26b86c81aa114108c2f82ff8876a04ec0b661463b79a6",
