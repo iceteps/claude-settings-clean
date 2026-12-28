@@ -44,6 +44,9 @@
  *                         Matches `a.b(` and `a\n  .b(` alike.
  * `kind: "pattern"`     — flags a regex match outside `allow`.
  *
+ * `exts` (optional, next to `dirs`) names the file types to read, for a project
+ * that is not JS/TS: `"exts": [".java"]`. Default: .ts .tsx .js .jsx .mjs.
+ *
  * Suppress a sanctioned case with `// convention-ok(<id>): reason` on the line
  * or the line above. Reasons are reviewed like code.
  *
@@ -56,7 +59,7 @@ import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { join, extname } from 'node:path';
 
 const CONFIG = process.argv[2] ?? '.claude/conventions.json';
-const EXTS = ['.ts', '.tsx', '.js', '.jsx', '.mjs'];
+const DEFAULT_EXTS = ['.ts', '.tsx', '.js', '.jsx', '.mjs'];
 
 if (!existsSync(CONFIG)) {
   console.log(`\nconvention check — no ${CONFIG}, nothing declared\n`);
@@ -73,6 +76,7 @@ try {
 
 const dirs = cfg.dirs?.length ? cfg.dirs : ['src'];
 const rules = cfg.rules ?? [];
+const exts = cfg.exts?.length ? cfg.exts : DEFAULT_EXTS;
 
 function walk(dir, acc = []) {
   if (!existsSync(dir)) return acc;
@@ -80,7 +84,7 @@ function walk(dir, acc = []) {
     if (name === 'node_modules' || name.startsWith('.')) continue;
     const p = join(dir, name);
     if (statSync(p).isDirectory()) walk(p, acc);
-    else if (EXTS.includes(extname(p))) acc.push(p);
+    else if (exts.includes(extname(p))) acc.push(p);
   }
   return acc;
 }
