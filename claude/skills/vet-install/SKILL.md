@@ -31,11 +31,33 @@ Take two minutes and answer these out loud to the user, briefly:
 5. **How does it install and uninstall?** Does the uninstaller actually remove everything? Can the install be reversed?
 6. **What is the reputable alternative?** There is nearly always a distro-packaged or well-known option that does 90% of the job.
 
+7. **What do its own scripts do?** Unpack without running, list every script and installer in the
+   package, nested archives included, and READ each one before the verdict. Search them for `skills`,
+   `.claude`, `.agents`, `codex`, `opencode`, `mcp`, and for output sent to `/dev/null`. A script
+   not read is named in the verdict as not read.
+
 Then give a one-line verdict: **install / install-but-contained / don't**. Contained means a `distrobox`/`toolbox` container, never the host — that is the default for risky or unknown project work.
 
 ## Then let the user decide
 
 Flag, recommend, proceed per their call. Do not silently refuse and do not silently comply.
+
+## After the first launch: compare the agent folders
+
+Software can write instructions for the agents on this machine. Ardia did (2026-12-30): its first
+launch silently added two skills for every agent it found, from a script that had been listed and
+not read. Take the list before the install and again after the first REAL launch. If the owner
+does that launch, say the check is still open and run it at the next message.
+
+```bash
+F=(~/.claude/{skills,agents,commands,hooks,settings.json,CLAUDE.md} ~/.claude.json ~/.agents)
+F+=(~/.codex/{skills,config.toml,AGENTS.md} ~/.config/opencode ~/.hermes/skills ~/.gemini ~/.cursor)
+F+=(~/.config/{autostart,mimeapps.list,systemd/user} ~/.local/share/applications ~/.bashrc)
+find -L "${F[@]}" -type f -not -path '*/node_modules/*' -exec sha256sum {} + 2>/dev/null | sort -k2 > "$OUT"
+```
+
+`diff` the two lists (`~/.claude.json` changes by itself). Anything the software added to an agent
+folder goes to the top of the report, is moved to `~/.local/state/quarantine/`, and reopens the verdict.
 
 ## Owner default: build open source from source, never run the prebuilt binary
 
